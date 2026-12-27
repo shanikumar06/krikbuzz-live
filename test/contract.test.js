@@ -172,3 +172,23 @@ test('history is ordered, with complete forecasts and grounded question referenc
   assert.ok(res.body.grounded);
   assert.ok(res.body.evidence.checkpoints.length);
 });
+
+test('browser sessions are HttpOnly, reject missing CSRF headers and revoke on logout',async()=>{
+ const path=base+'/api/auth/';
+ const headers={'content-type':'application/json','X-Krikbuzz':'browser'};
+ const login=await fetch(path+'login',{method:'POST',headers,body:JSON.stringify({email:fan.user.email,password:'secret123'})});
+ const cookie=login.headers.get('set-cookie');
+ assert.match(cookie,/HttpOnly/i);
+ assert.match(cookie,/SameSite=Strict/i);
+ assert.equal((await login.json()).token,undefined);
+ const replay={cookie:cookie.split(';')[0]};
+ assert.equal((await fetch(path+'me',{headers:replay})).status,200);
+ assert.equal((await fetch(path+'logout',{method:'POST',headers:replay})).status,403);
+ assert.equal((await fetch(path+'logout',{method:'POST',headers:{...headers,...replay}})).status,200);
+ assert.equal((await fetch(path+'me',{headers:replay})).status,401);
+ assert.equal((await call('/api/auth/me',{token:fan.token})).status,200);
+});
+test('push tests require the matching subscription',async()=>{
+ const r=await call('/api/matches/demo/push/test',{body:{id:crypto.randomUUID(),subscription:{endpoint:'https://fcm.googleapis.com/fcm/send/abc',keys:{auth:'unknown'}}}});
+ assert.equal(r.status,404);
+});

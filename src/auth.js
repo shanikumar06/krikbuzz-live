@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { HttpError } from './store.js';
@@ -16,10 +17,18 @@ export async function seedAdmin(db, email, password) {
 }
 
 export function createAuth(db, secret) {
-  const session = (user) => ({
-    token: jwt.sign({ sub: String(user.id) }, secret, { algorithm: 'HS256', expiresIn: '7d' }),
-    user: publicUser(user),
-  });
+  const session = async (user) => {
+    const id = randomUUID();
+    await db.query('DELETE FROM sessions WHERE expires_at <= now()');
+    await db.query("INSERT INTO sessions (id,user_id,expires_at) VALUES ($1,$2,now()+interval '1 day')", [
+      id,
+      user.id,
+    ]);
+    return {
+      token: jwt.sign({ sub: String(user.id), jti: id }, secret, { algorithm: 'HS256', expiresIn: '1d' }),
+      user: publicUser(user),
+    };
+  };
 
   const credentials = (body) => {
     const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -31,8 +40,10 @@ export function createAuth(db, secret) {
     async signup(body) {
       const { email, password } = credentials(body);
       const name = typeof body?.name === 'string' ? body.name.trim() : '';
-      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address');
-      if (password.length < 6 || Buffer.byteLength(password) > 72) throw new HttpError(400, 'Password must be 6 to 72 characters');
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        throw new HttpError(400, 'Enter a valid email address');
+      if (password.length < 8 || Buffer.byteLength(password) > 72)
+        throw new HttpError(400, 'Password must be 8 to 72 characters');
       if (!name || name.length > 40) throw new HttpError(400, 'Name must be 1 to 40 characters');
       // Role is never read from the request: everyone who signs up is a fan.
       const { rows } = await db.query(
@@ -54,14 +65,22 @@ export function createAuth(db, secret) {
     /** Middleware. The role comes from the database, never from the token or client. */
     require(role) {
       return async (req, _res, next) => {
-        const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+        const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
+        const token = bearer ?? /(?:^|; *)kb_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+        if (!bearer && token && req.method !== 'GET' && req.get('X-Krikbuzz') !== 'browser')
+          throw new HttpError(403, 'Browser request header required');
         let payload;
         try {
           payload = jwt.verify(token, secret, { algorithms: ['HS256'] });
         } catch {
           throw new HttpError(401, 'Please log in');
         }
-        const { rows } = await db.query('SELECT id, email, name, role FROM users WHERE id = $1', [Number(payload.sub)]);
+        if (!payload.jti) throw new HttpError(401, 'Please log in again');
+        const { rows } = await db.query(
+          'SELECT u.id,u.email,u.name,u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>now()',
+          [Number(payload.sub), payload.jti],
+        );
+        req.sessionId = payload.jti;
         if (!rows.length) throw new HttpError(401, 'Please log in');
         if (role && rows[0].role !== role) throw new HttpError(403, `${role} role required`);
         req.user = rows[0];

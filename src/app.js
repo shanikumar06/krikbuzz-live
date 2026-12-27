@@ -1,4 +1,5 @@
-import {forecast} from './forecast.js';
+import { audioFor } from './voice.js';
+import { forecast } from './forecast.js';
 // Wires the pieces together. createApp() is used by the server and by the tests.
 import express from 'express';
 import { createServer } from 'node:http';
@@ -15,14 +16,28 @@ import { ask } from './ai/ask.js';
 import { inningsSummary } from './ai/summary.js';
 import { BUCKETS, buildScorecard, openOver } from './cricket.js';
 import {
-  HttpError, addPrediction, ballsSince, gameBalls, getMatch, leaderboard, listMatches, myPredictions, playBall, seedDemoMatch,
+  HttpError,
+  addPrediction,
+  ballsSince,
+  gameBalls,
+  getMatch,
+  leaderboard,
+  listMatches,
+  myPredictions,
+  playBall,
+  seedDemoMatch,
 } from './store.js';
 
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
 const MAX_REPLAY = 5000;
 
 const matchView = (m) => ({
-  id: m.id, title: m.title, status: 'live', lastSeq: m.last_seq, state: m.state, openOver: openOver(m.state),
+  id: m.id,
+  title: m.title,
+  status: 'live',
+  lastSeq: m.last_seq,
+  state: m.state,
+  openOver: openOver(m.state),
 });
 
 export async function createApp(config) {
@@ -42,7 +57,8 @@ export async function createApp(config) {
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      'content-security-policy':
+        "default-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
     next();
   });
@@ -62,14 +78,21 @@ export async function createApp(config) {
   const commentate = createCommentator(llm, config.llm.commentaryPerMin, config.llm.commentaryPerDay);
   const emit = (matchId, message) => bus.publish({ matchId, message });
 
-  const counts={balls:0,chat:0,blocked:0,watched:0,lines:0,fallback:0};
+  const counts = { balls: 0, chat: 0, blocked: 0, watched: 0, lines: 0, fallback: 0 };
   async function enrich(ball) {
     if (!(await bus.isWatched())) return; // do not spend quota with nobody watching
     counts.watched++;
-    const text = llm.enabled && await commentate(ball);
-    if (!text) { counts.fallback++; return; }
+    const text = llm.enabled && (await commentate(ball));
+    if (!text) {
+      counts.fallback++;
+      return;
+    }
     counts.lines++;
-    await db.query('UPDATE balls SET commentary = $3, ai = true WHERE match_id = $1 AND seq = $2', [ball.matchId, ball.seq, text]);
+    await db.query('UPDATE balls SET commentary = $3, ai = true WHERE match_id = $1 AND seq = $2', [
+      ball.matchId,
+      ball.seq,
+      text,
+    ]);
     await emit(ball.matchId, { type: 'commentary', matchId: ball.matchId, seq: ball.seq, text });
   }
 
@@ -113,21 +136,63 @@ export async function createApp(config) {
 
   // ---- routes -------------------------------------------------------------------
   const api = express.Router();
-  api.get('/admin/metrics',auth.require('admin'),async (_req,res)=>{
-    const started=performance.now()
-    await db.query('SELECT 1')
-    res.set('Cache-Control','no-store').json({metrics:{
-      'Uptime (s)':Math.floor(process.uptime()),'Connected sockets':hub.clients(),'Last ping (ms)':hub.ping(),
-      'DB query (ms)':Math.round(performance.now()-started),'Database':config.databaseUrl?'Postgres':'Embedded',
-      'Event bus':config.redisUrl?'Redis':'Local','Balls published':counts.balls,'Messages sent':counts.chat,'Messages blocked':counts.blocked,
-      'AI provider':llm.enabled?config.llm.provider:'Disabled','AI requests':llm.stats.requests,'AI responses':llm.stats.responses,
-      'AI failures':llm.stats.failures,'Last AI error':llm.stats.lastError,'Watched balls':counts.watched,'AI lines incl. reuse':counts.lines,'Template fallbacks':counts.fallback
-    }})
-  })
+  api.get('/admin/metrics', auth.require('admin'), async (_req, res) => {
+    const started = performance.now();
+    await db.query('SELECT 1');
+    res.set('Cache-Control', 'no-store').json({
+      metrics: {
+        'Uptime (s)': Math.floor(process.uptime()),
+        'Connected sockets': hub.clients(),
+        'Last ping (ms)': hub.ping(),
+        'DB query (ms)': Math.round(performance.now() - started),
+        Database: config.databaseUrl ? 'Postgres' : 'Embedded',
+        'Event bus': config.redisUrl ? 'Redis' : 'Local',
+        'Balls published': counts.balls,
+        'Messages sent': counts.chat,
+        'Messages blocked': counts.blocked,
+        'Active model': llm.stats.lastModel,
+        'AI provider': llm.enabled ? config.llm.provider : 'Disabled',
+        'AI requests': llm.stats.requests,
+        'AI responses': llm.stats.responses,
+        'AI failures': llm.stats.failures,
+        'Last AI error': llm.stats.lastError,
+        'Watched balls': counts.watched,
+        'AI lines incl. reuse': counts.lines,
+        'Template fallbacks': counts.fallback,
+      },
+    });
+  });
+  api.get(
+    '/matches/:id/voice/:lang/:seq',
+    limit('voice', 100, 60000, (req) => req.ip),
+    async (req, res) => {
+      const { id, lang, seq } = req.params;
+      res.type('audio/wav').send(await audioFor(db, id, Number(seq), lang));
+    },
+  );
   api.get('/health', (_req, res) => res.json({ status: 'ok' }));
   api.get('/config', (_req, res) => res.json({ vapidPublicKey: push.publicKey, aiEnabled: llm.enabled }));
-  api.post('/auth/signup', authLimit, async (req, res) => res.status(201).json(await auth.signup(req.body)));
-  api.post('/auth/login', authLimit, loginLimit, async (req, res) => res.json(await auth.login(req.body)));
+  const cookieOptions = {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  };
+  const signIn = (action) => async (req, res) => {
+    const { token, user } = await auth[action](req.body);
+    res.set('Cache-Control', 'no-store').status(action === 'signup' ? 201 : 200);
+    if (req.get('X-Krikbuzz') === 'browser') {
+      res.cookie('kb_session', token, { ...cookieOptions, maxAge: 86400000 });
+      return res.json({ user });
+    }
+    res.json({ user, token });
+  };
+  api.post('/auth/signup', authLimit, signIn('signup'));
+  api.post('/auth/login', authLimit, loginLimit, signIn('login'));
+  api.post('/auth/logout', auth.require(), async (req, res) => {
+    await db.query('DELETE FROM sessions WHERE id=$1', [req.sessionId]);
+    res.clearCookie('kb_session', cookieOptions).json({ ok: true });
+  });
   api.get('/auth/me', auth.require(), (req, res) => res.json({ user: req.user }));
 
   api.get('/matches', async (_req, res) => res.json({ matches: (await listMatches(db)).map(matchView) }));
@@ -143,13 +208,13 @@ export async function createApp(config) {
     res.json({ balls, hasMore });
   });
 
-  api.get("/matches/:id/history/:game", async (req,res)=>{
-    const game=Number(req.params.game);
-    if(!Number.isSafeInteger(game)||game<1) throw new HttpError(400,"Invalid game");
-    const balls=await gameBalls(db,req.params.id,game);
-    if(!balls.length) throw new HttpError(404,"Game unavailable");
-    for(const b of balls) b.forecast ??= forecast(b);
-    res.json({balls});
+  api.get('/matches/:id/history/:game', async (req, res) => {
+    const game = Number(req.params.game);
+    if (!Number.isSafeInteger(game) || game < 1) throw new HttpError(400, 'Invalid game');
+    const balls = await gameBalls(db, req.params.id, game);
+    if (!balls.length) throw new HttpError(404, 'Game unavailable');
+    for (const b of balls) b.forecast ??= forecast(b);
+    res.json({ balls });
   });
   api.get('/matches/:id/scorecard', async (req, res) => {
     const match = await getMatch(db, req.params.id);
@@ -161,20 +226,35 @@ export async function createApp(config) {
 
   api.get('/matches/:id/summaries', async (req, res) => {
     const { rows } = await db.query(
-      'SELECT data FROM summaries WHERE match_id = $1 ORDER BY game DESC, innings DESC LIMIT 4', [req.params.id]);
+      'SELECT data FROM summaries WHERE match_id = $1 ORDER BY game DESC, innings DESC LIMIT 4',
+      [req.params.id],
+    );
     res.json({ summaries: rows.map((r) => r.data) });
   });
 
   api.post('/matches/:id/predictions', auth.require(), async (req, res) => {
     const { innings, over, bucket } = req.body ?? {};
-    if (![1, 2].includes(innings) || !Number.isInteger(over) || over < 1 || over > 20 || !BUCKETS.includes(bucket)) {
+    if (
+      ![1, 2].includes(innings) ||
+      !Number.isInteger(over) ||
+      over < 1 ||
+      over > 20 ||
+      !BUCKETS.includes(bucket)
+    ) {
       throw new HttpError(400, 'Send innings (1 or 2), over (1-20) and bucket (0-5, 6-10 or 11+)');
     }
-    const prediction = await addPrediction(db, { userId: req.user.id, matchId: req.params.id, innings, over, bucket });
+    const prediction = await addPrediction(db, {
+      userId: req.user.id,
+      matchId: req.params.id,
+      innings,
+      over,
+      bucket,
+    });
     res.status(201).json({ prediction });
   });
   api.get('/matches/:id/predictions/me', auth.require(), async (req, res) =>
-    res.json({ predictions: await myPredictions(db, req.user.id, req.params.id) }));
+    res.json({ predictions: await myPredictions(db, req.user.id, req.params.id) }),
+  );
   api.get('/matches/:id/leaderboard', async (req, res) => {
     const { id } = req.params;
     const rows = await cached(`board:${id}`, async () => {
@@ -189,45 +269,73 @@ export async function createApp(config) {
       const { rows } = await db.query(
         `SELECT c.id, c.text, c.user_id AS "userId", u.name, c.created_at AS "createdAt"
          FROM chat_messages c JOIN users u ON u.id = c.user_id
-         WHERE c.match_id = $1 ORDER BY c.id DESC LIMIT 50`, [req.params.id]);
+         WHERE c.match_id = $1 ORDER BY c.id DESC LIMIT 50`,
+        [req.params.id],
+      );
       return rows.reverse();
     });
     res.json({ messages });
   });
-  api.post('/matches/:id/chat', auth.require(), limit('chat', 5, 10_000, (req) => req.user.id), async (req, res) => {
-    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-    if (!text || text.length > 280) throw new HttpError(400, 'Message must be 1 to 280 characters');
-    await getMatch(db, req.params.id);
-    if (!(await isAllowed(llm, text))) { counts.blocked++; throw new HttpError(422, 'Message blocked by moderation'); }
-    const { rows } = await db.query(
-      'INSERT INTO chat_messages (match_id, user_id, text) VALUES ($1,$2,$3) RETURNING id, created_at AS "createdAt"',
-      [req.params.id, req.user.id, text]);
-    const message = { ...rows[0], text, userId: req.user.id, name: req.user.name };
-    await emit(req.params.id, { type: 'chat', matchId: req.params.id, ...message });
-    counts.chat++;
-    res.status(201).json({ message });
-  });
+  api.post(
+    '/matches/:id/chat',
+    auth.require(),
+    limit('chat', 5, 10_000, (req) => req.user.id),
+    async (req, res) => {
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!text || text.length > 280) throw new HttpError(400, 'Message must be 1 to 280 characters');
+      await getMatch(db, req.params.id);
+      if (!(await isAllowed(llm, text))) {
+        counts.blocked++;
+        throw new HttpError(422, 'Message blocked by moderation');
+      }
+      const { rows } = await db.query(
+        'INSERT INTO chat_messages (match_id, user_id, text) VALUES ($1,$2,$3) RETURNING id, created_at AS "createdAt"',
+        [req.params.id, req.user.id, text],
+      );
+      const message = { ...rows[0], text, userId: req.user.id, name: req.user.name };
+      await emit(req.params.id, { type: 'chat', matchId: req.params.id, ...message });
+      counts.chat++;
+      res.status(201).json({ message });
+    },
+  );
 
-  api.post('/matches/:id/ask', auth.require(), limit('ask', 10, 60_000, (req) => req.user.id), async (req, res) => {
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
-    if (!question || question.length > 200) throw new HttpError(400, 'Question must be 1 to 200 characters');
-    const match = await getMatch(db, req.params.id);
-    let balls = await gameBalls(db, match.id, match.state.game);
-    // Right after a restart of the loop, keep answering about the match just finished.
-    let note = '';
-    if (!balls.length && match.state.game > 1) {
-      balls = await gameBalls(db, match.id, match.state.game - 1);
-      note = 'In the match just finished: ';
-    }
-    balls=balls.filter(b=>b.seq<=match.last_seq);
-    const {source=balls,...result}=await ask(llm,question,balls,match.state);
-    if(result.grounded && source.length) result.evidence={
-      game:source[0].game,first:source[0].seq,last:source.at(-1).seq,
-      checkpoints:(result.intent==='statistics'?source.slice(-3):source.filter(b=>b.overEnd||b===source.at(-1)).slice(-3)).map(b=>({seq:b.seq,innings:b.innings,overs:b.score.overs,runs:b.score.runs,wickets:b.score.wickets}))
-    };
-    result.providerAvailable=llm.enabled&&!llm.paused();
-    res.json({ ...result, answer: result.grounded ? note + result.answer : result.answer });
-  });
+  api.post(
+    '/matches/:id/ask',
+    auth.require(),
+    limit('ask', 10, 60_000, (req) => req.user.id),
+    async (req, res) => {
+      const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+      if (!question || question.length > 200) throw new HttpError(400, 'Question must be 1 to 200 characters');
+      const match = await getMatch(db, req.params.id);
+      let balls = await gameBalls(db, match.id, match.state.game);
+      // Right after a restart of the loop, keep answering about the match just finished.
+      let note = '';
+      if (!balls.length && match.state.game > 1) {
+        balls = await gameBalls(db, match.id, match.state.game - 1);
+        note = 'In the match just finished: ';
+      }
+      balls = balls.filter((b) => b.seq <= match.last_seq);
+      const { source = balls, ...result } = await ask(llm, question, balls, match.state);
+      if (result.grounded && source.length)
+        result.evidence = {
+          game: source[0].game,
+          first: source[0].seq,
+          last: source.at(-1).seq,
+          checkpoints: (result.intent === 'statistics'
+            ? source.slice(-3)
+            : source.filter((b) => b.overEnd || b === source.at(-1)).slice(-3)
+          ).map((b) => ({
+            seq: b.seq,
+            innings: b.innings,
+            overs: b.score.overs,
+            runs: b.score.runs,
+            wickets: b.score.wickets,
+          })),
+        };
+      result.providerAvailable = llm.enabled && !llm.paused();
+      res.json({ ...result, answer: result.grounded ? note + result.answer : result.answer });
+    },
+  );
 
   api.post('/matches/:id/simulate', auth.require('admin'), async (req, res) => {
     const count = req.body?.count ?? 1;
@@ -242,17 +350,39 @@ export async function createApp(config) {
     await push.subscribe(req.params.id, req.body);
     res.status(201).json({ ok: true });
   });
+  api.post(
+    '/matches/:id/push/test',
+    limit('push-test', 3, 60000, (req) => req.ip),
+    async (req, res) => {
+      const { subscription, id } = req.body ?? {};
+      if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(String(id)))
+        throw new HttpError(400, 'Invalid test ID');
+      await push.test(req.params.id, subscription, id);
+      res.json({ accepted: true });
+    },
+  );
   api.delete('/matches/:id/push', async (req, res) => {
     await push.unsubscribe(req.body?.endpoint);
     res.json({ ok: true });
   });
 
-  api.use(() => { throw new HttpError(404, 'Not found'); });
+  api.use(() => {
+    throw new HttpError(404, 'Not found');
+  });
   app.use('/api', api);
   app.use((err, _req, res, _next) => {
     const status = err.status ?? 500;
     if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 ? 'Something went wrong' : err.type === 'entity.parse.failed' ? 'Invalid JSON' : err.message });
+    res
+      .status(status)
+      .json({
+        error:
+          status >= 500
+            ? 'Something went wrong'
+            : err.type === 'entity.parse.failed'
+              ? 'Invalid JSON'
+              : err.message,
+      });
   });
 
   const server = createServer(app);
