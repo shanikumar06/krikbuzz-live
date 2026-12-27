@@ -46,7 +46,7 @@ function measure(balls, { metric, side }, onePlayer) {
   const legal = count((b) => b.legal);
   const offBat = add((b) => b.runsOffBat);
   const total = add((b) => b.totalRuns);
-  const conceded = add((b) => (b.extraType === 'legbye' ? b.runsOffBat : b.totalRuns));
+  const conceded = add((b) => (['bye','legbye'].includes(b.extraType) ? b.runsOffBat : b.totalRuns));
   const faced = count((b) => b.extraType !== 'wide');
   switch (metric) {
     case 'runs': return !onePlayer ? total : side === 'batting' ? offBat : conceded;

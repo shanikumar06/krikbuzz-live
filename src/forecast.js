@@ -21,16 +21,19 @@ function path() {
   }
   return (left, wickets) => totals[Math.min(left, outs[10 - wickets] ?? length)];
 }
-const trials = Array.from({ length: 1024 }, () => [path(), path()(length, 0)]);
+const trials = Array.from({ length: 1024 }, () => [path(), path()]);
 export function forecast(b) {
   const { runs, wickets, overs, target } = b.score;
   const [whole, part] = overs.split('.').map(Number);
-  const left = length - whole * 6 - part;
+  const cap=b.innings>2?6:length;
+  const offset=b.innings>2?8:0;
+  const left = cap - whole * 6 - part;
   let wins = 0,
     ties = 0;
   for (const [future, opposition] of trials) {
-    const final = runs + (b.inningsEnd ? 0 : future(left, wickets));
-    const margin = b.innings === 1 ? final - opposition : target - 1 - final;
+    const final = runs + (b.inningsEnd ? 0 : future(left, offset+wickets));
+    const battingMargin = target==null ? final-opposition(cap,offset) : final-target+1;
+    const margin=[0,1].includes(b.innings%4)?battingMargin:-battingMargin;
     if (margin > 0) wins++;
     if (margin === 0) ties++;
   }

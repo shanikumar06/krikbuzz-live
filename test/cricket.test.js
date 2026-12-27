@@ -94,3 +94,33 @@ test('the batters and bowler on each ball agree with the full scorecard', () => 
     if (r.ball.inningsEnd) balls = [];
   }
 });
+
+test('byes rotate strike and are not charged to the bowler',()=>{
+ const r=run([randomOutcome(Math.random,'bye')]);
+ const c=buildScorecard(r.balls)[0];
+ assert.equal(c.extras.bye,1);
+ assert.equal(c.bowling[0].runs,0);
+ assert.equal(r.state.striker,initialState().nonStriker);
+ assert.equal(r.state.legalBalls,1);
+});
+test('free hit survives a wide, prevents bowled but allows run out',()=>{
+ const nb=randomOutcome(()=>0,'noball');
+ const r=run([nb,wide,out,out]);
+ assert.equal(r.balls[2].freeHit,true);
+ assert.equal(r.balls[2].isWicket,false);
+ assert.equal(r.balls[3].isWicket,true);
+ assert.equal(run([nb,{...out,dismissal:'run out'}]).state.wickets,1);
+});
+test('tied games alternate Super Overs, with two wickets or six balls per innings',()=>{
+ const tie=run(Array(20).fill(out));
+ assert.equal(tie.state.innings,3);
+ assert.equal(tie.balls.at(-1).matchEnd,false);
+ assert.equal(tie.state.battingTeam,tie.balls.at(-1).battingTeam);
+ const second=run([out,out,...Array(6).fill(dot)],tie.state);
+ assert.equal(second.state.innings,5);
+ assert.notEqual(second.state.battingTeam,tie.state.battingTeam);
+ const win=run([...Array(6).fill(dot),one],second.state);
+ assert.equal(win.balls.at(-1).matchEnd,true);
+ assert.match(win.balls.at(-1).result,/won Super Over 2/);
+ assert.equal(win.state.game,2);
+});

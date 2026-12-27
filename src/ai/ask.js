@@ -97,7 +97,7 @@ export function answerFrom(route, balls, state) {
   const batting = cards.flatMap((c) => c.batting);
   const bowling = cards.flatMap((c) => c.bowling);
   const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
-  const notStartedChase = state.innings === 2 && current.innings === 1 && !route.innings;
+  const notStartedChase = state.target!=null && state.innings===current.innings+1 && !route.innings;
 
   switch (route.intent) {
     case 'score':
@@ -106,9 +106,9 @@ export function answerFrom(route, balls, state) {
       return `${current.battingTeam}'s run rate is ${current.runRate.toFixed(2)} (${scoreLine(current)}).`;
     case 'target':
       if (notStartedChase) return `${state.battingTeam} need ${state.target} to win.`;
-      if (current.innings === 1) return 'There is no target yet: this is the first innings.';
+      if(last.score.target==null)return 'There is no chase target yet.';
       return last.score.target > current.runs
-        ? `The target is ${last.score.target}. ${current.battingTeam} need ${plural(last.score.target - current.runs, 'run')} from ${plural(120 - current.legalBalls, 'ball')}.`
+        ? `The target is ${last.score.target}. ${current.battingTeam} need ${plural(last.score.target - current.runs, 'run')} from ${plural((current.innings>2?6:120) - current.legalBalls, 'ball')}.`
         : `The target of ${last.score.target} has been reached.`;
     case 'top_scorer': {
       const best = Math.max(...batting.map((p) => p.runs));
@@ -133,7 +133,7 @@ export function answerFrom(route, balls, state) {
       return `${p.name}: ${plural(p.wickets, 'wicket')} for ${plural(p.runs, 'run')} in ${p.overs} overs (economy ${p.economy.toFixed(2)}).`;
     }
     case 'extras':
-      return cards.map((c) => `${c.battingTeam} have received ${plural(c.extras.total, 'extra')} (wides ${c.extras.wide}, no balls ${c.extras.noball}, leg byes ${c.extras.legbye})`).join('; ') + '.';
+      return cards.map((c) => `${c.battingTeam} have received ${plural(c.extras.total, 'extra')} (wides ${c.extras.wide}, no balls ${c.extras.noball}, leg byes ${c.extras.legbye}, byes ${c.extras.bye})`).join('; ') + '.';
     case 'boundaries':
       return `${cards.map((c) => `${c.battingTeam}: ${plural(sum(c.batting, 'fours'), 'four')} and ${sum(c.batting, 'sixes')} ${sum(c.batting, 'sixes') === 1 ? 'six' : 'sixes'}`).join('; ')}.`;
     case 'last_wicket': {
