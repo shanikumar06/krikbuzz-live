@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyDelivery, buildScorecard, initialState, openOver, pointsFor, randomOutcome } from '../src/cricket.js';
+
+const run = (outcomes, state = initialState()) => {
+  const balls = [];
+  const overs = [];
+  for (const o of outcomes) {
+    const r = applyDelivery(state, o);
+    state = r.state;
+    balls.push(r.ball);
+    if (r.completedOver) overs.push(r.completedOver);
+  }
+  return { state, balls, overs };
+};
+const dot = { runsOffBat: 0, extras: 0 };
+const one = { runsOffBat: 1, extras: 0 };
+const wide = { runsOffBat: 0, extras: 1, extraType: 'wide' };
+const out = { runsOffBat: 0, extras: 0, dismissal: 'bowled' };
+
+test('wides and no balls add runs but not legal balls', () => {
+  const { state, balls, overs } = run([wide, one, wide, one, one, one, one, one]);
+  assert.equal(state.runs, 8);
+  assert.equal(state.legalBalls, 6);
+  assert.equal(balls.at(-1).score.overs, '1.0');
+  assert.equal(balls.at(-1).score.runRate, 8);
+  assert.deepEqual(overs, [{ game: 1, innings: 1, over: 1, runs: 8 }]);
+});
+
+test('strike changes on odd runs and at the end of an over', () => {
+  const start = initialState();
+  assert.equal(run([one]).state.striker, start.nonStriker);
+  assert.equal(run([dot, dot, dot, dot, dot, dot]).state.striker, start.nonStriker);
+  assert.equal(run([wide]).state.striker, start.striker);
+});
+
+test('predictions lock once the first delivery of an over is bowled, even a wide', () => {
+  assert.equal(openOver(initialState()).over, 1);
+  assert.equal(openOver(run([wide]).state).over, 2);
+  assert.equal(openOver(run([dot, dot, dot, dot, dot, dot]).state).over, 2);
+  assert.equal(openOver(run([dot, dot, dot, dot, dot, dot, dot]).state).over, 3);
+});
+
+test('10 points for the exact bucket, 3 for an adjacent one', () => {
+  assert.equal(pointsFor('0-5', 5), 10);
+  assert.equal(pointsFor('6-10', 5), 3);
+  assert.equal(pointsFor('11+', 5), 0);
+  assert.equal(pointsFor('6-10', 10), 10);
+  assert.equal(pointsFor('11+', 11), 10);
+});
+
+test('ten wickets end the innings and set the target; the second innings ends the game', () => {
+  const first = run([one, ...Array(10).fill(out)]);
+  assert.equal(first.balls.at(-1).inningsEnd, true);
+  assert.equal(first.state.innings, 2);
+  assert.equal(first.state.target, 2);
+  const second = run([{ runsOffBat: 4, extras: 0 }], first.state);
+  assert.equal(second.balls[0].matchEnd, true);
+  assert.match(second.balls[0].result, /won by 10 wickets/);
+  assert.equal(second.state.game, 2);
+  assert.equal(second.state.runs, 0);
+});
+
+test('scorecard always agrees with the live score over thousands of random balls', () => {
+  let state = initialState();
+  let balls = [];
+  for (let i = 0; i < 5000; i++) {
+    const r = applyDelivery(state, randomOutcome());
+    state = r.state;
+    balls.push(r.ball);
+    const card = buildScorecard(balls).at(-1);
+    assert.equal(card.runs, r.ball.score.runs);
+    assert.equal(card.wickets, r.ball.score.wickets);
+    assert.equal(card.oversText, r.ball.score.overs);
+    assert.equal(card.batting.reduce((t, p) => t + p.runs, 0) + card.extras.total, card.runs);
+    if (r.ball.matchEnd) balls = [];
+  }
+});
