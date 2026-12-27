@@ -35,6 +35,7 @@ for (const seq of seqs) {
 console.log(`balls: ${seqs.length} | missed deliveries: ${missed} | max spread between clients: ${maxSpread} ms | max ball-to-client delay: ${maxDelay} ms (needs synced clocks)`);
 
 const last = seqs.at(-1);
+if (!last) {console.error("No complete delivery window"); process.exit(1);}
 console.log('disconnected for 10 s, then resuming from seq', last);
 await new Promise((r) => setTimeout(r, 10_000));
 const replay = [];
@@ -43,6 +44,6 @@ await new Promise((r) => setTimeout(r, 4000));
 ws.close();
 const ordered = replay.length > 0 && replay.every((s, i) => s === last + 1 + i);
 console.log(`replayed ${replay.length} balls, contiguous and in order: ${ordered}`);
-const pass = seqs.length > 0 && missed === 0 && maxSpread < 1000 && ordered;
+const pass = seqs.length > 0 && missed === 0 && maxSpread < 1000 && maxDelay < 1000 && seqs.every((s,i)=>s===seqs[0]+i) && ordered;
 console.log(pass ? 'PASS' : 'FAIL');
 process.exit(pass ? 0 : 1);

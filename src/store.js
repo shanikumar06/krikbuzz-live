@@ -1,3 +1,4 @@
+import {forecast} from './forecast.js';
 // All match data access. Writes that must agree with each other share a transaction.
 import { applyDelivery, initialState, openOver, pointsFor, randomOutcome, TEAMS } from './cricket.js';
 import { templateCommentary } from './ai/commentary.js';
@@ -58,6 +59,7 @@ export async function playBall(db, matchId, force, keepGames = 100) {
     const seq = rows[0].last_seq + 1;
     const { ball, state, completedOver } = applyDelivery(before, randomOutcome(Math.random, force));
     Object.assign(ball, { seq, matchId, at: Date.now(), openOver: openOver(state) });
+    ball.forecast = forecast(ball);
     const commentary = templateCommentary(ball);
 
     await q(

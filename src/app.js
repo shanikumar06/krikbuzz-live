@@ -1,3 +1,4 @@
+import {forecast} from './forecast.js';
 // Wires the pieces together. createApp() is used by the server and by the tests.
 import express from 'express';
 import { createServer } from 'node:http';
@@ -61,10 +62,13 @@ export async function createApp(config) {
   const commentate = createCommentator(llm, config.llm.commentaryPerMin, config.llm.commentaryPerDay);
   const emit = (matchId, message) => bus.publish({ matchId, message });
 
+  const counts={balls:0,chat:0,blocked:0,watched:0,lines:0,fallback:0};
   async function enrich(ball) {
-    if (!llm.enabled || !(await bus.isWatched())) return; // do not spend quota with nobody watching
-    const text = await commentate(ball);
-    if (!text) return;
+    if (!(await bus.isWatched())) return; // do not spend quota with nobody watching
+    counts.watched++;
+    const text = llm.enabled && await commentate(ball);
+    if (!text) { counts.fallback++; return; }
+    counts.lines++;
     await db.query('UPDATE balls SET commentary = $3, ai = true WHERE match_id = $1 AND seq = $2', [ball.matchId, ball.seq, text]);
     await emit(ball.matchId, { type: 'commentary', matchId: ball.matchId, seq: ball.seq, text });
   }
@@ -82,6 +86,7 @@ export async function createApp(config) {
   async function bowl(matchId, force) {
     const { ball, state, completedOver } = await playBall(db, matchId, force, config.keepGames);
     await emit(matchId, ball);
+    counts.balls++;
     if (completedOver) await emit(matchId, { type: 'over', matchId, ...completedOver });
     // None of this is awaited: the live feed never waits for AI or push.
     const background = (p) => p.catch((err) => console.error('background task failed:', err.message));
@@ -108,6 +113,17 @@ export async function createApp(config) {
 
   // ---- routes -------------------------------------------------------------------
   const api = express.Router();
+  api.get('/admin/metrics',auth.require('admin'),async (_req,res)=>{
+    const started=performance.now()
+    await db.query('SELECT 1')
+    res.set('Cache-Control','no-store').json({metrics:{
+      'Uptime (s)':Math.floor(process.uptime()),'Connected sockets':hub.clients(),'Last ping (ms)':hub.ping(),
+      'DB query (ms)':Math.round(performance.now()-started),'Database':config.databaseUrl?'Postgres':'Embedded',
+      'Event bus':config.redisUrl?'Redis':'Local','Balls published':counts.balls,'Messages sent':counts.chat,'Messages blocked':counts.blocked,
+      'AI provider':llm.enabled?config.llm.provider:'Disabled','AI requests':llm.stats.requests,'AI responses':llm.stats.responses,
+      'AI failures':llm.stats.failures,'Last AI error':llm.stats.lastError,'Watched balls':counts.watched,'AI lines incl. reuse':counts.lines,'Template fallbacks':counts.fallback
+    }})
+  })
   api.get('/health', (_req, res) => res.json({ status: 'ok' }));
   api.get('/config', (_req, res) => res.json({ vapidPublicKey: push.publicKey, aiEnabled: llm.enabled }));
   api.post('/auth/signup', authLimit, async (req, res) => res.status(201).json(await auth.signup(req.body)));
@@ -127,6 +143,14 @@ export async function createApp(config) {
     res.json({ balls, hasMore });
   });
 
+  api.get("/matches/:id/history/:game", async (req,res)=>{
+    const game=Number(req.params.game);
+    if(!Number.isSafeInteger(game)||game<1) throw new HttpError(400,"Invalid game");
+    const balls=await gameBalls(db,req.params.id,game);
+    if(!balls.length) throw new HttpError(404,"Game unavailable");
+    for(const b of balls) b.forecast ??= forecast(b);
+    res.json({balls});
+  });
   api.get('/matches/:id/scorecard', async (req, res) => {
     const match = await getMatch(db, req.params.id);
     let balls = await gameBalls(db, match.id, match.state.game);
@@ -174,12 +198,13 @@ export async function createApp(config) {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!text || text.length > 280) throw new HttpError(400, 'Message must be 1 to 280 characters');
     await getMatch(db, req.params.id);
-    if (!(await isAllowed(llm, text))) throw new HttpError(422, 'Message blocked by moderation');
+    if (!(await isAllowed(llm, text))) { counts.blocked++; throw new HttpError(422, 'Message blocked by moderation'); }
     const { rows } = await db.query(
       'INSERT INTO chat_messages (match_id, user_id, text) VALUES ($1,$2,$3) RETURNING id, created_at AS "createdAt"',
       [req.params.id, req.user.id, text]);
     const message = { ...rows[0], text, userId: req.user.id, name: req.user.name };
     await emit(req.params.id, { type: 'chat', matchId: req.params.id, ...message });
+    counts.chat++;
     res.status(201).json({ message });
   });
 
@@ -194,7 +219,13 @@ export async function createApp(config) {
       balls = await gameBalls(db, match.id, match.state.game - 1);
       note = 'In the match just finished: ';
     }
-    const result = await ask(llm, question, balls, match.state);
+    balls=balls.filter(b=>b.seq<=match.last_seq);
+    const {source=balls,...result}=await ask(llm,question,balls,match.state);
+    if(result.grounded && source.length) result.evidence={
+      game:source[0].game,first:source[0].seq,last:source.at(-1).seq,
+      checkpoints:(result.intent==='statistics'?source.slice(-3):source.filter(b=>b.overEnd||b===source.at(-1)).slice(-3)).map(b=>({seq:b.seq,innings:b.innings,overs:b.score.overs,runs:b.score.runs,wickets:b.score.wickets}))
+    };
+    result.providerAvailable=llm.enabled&&!llm.paused();
     res.json({ ...result, answer: result.grounded ? note + result.answer : result.answer });
   });
 

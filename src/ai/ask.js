@@ -160,6 +160,24 @@ export function answerFrom(route, balls, state) {
 }
 
 export async function ask(llm, question, balls, state) {
+  const q=question.toLowerCase().trim().replace(/[?!.।]+$/,'')
+  const last=balls.at(-1)
+  if(last){
+    const group=balls.filter(b=>b.innings===last.innings)
+    const answer=(text,source)=>({answer:text,grounded:true,intent:'statistics',source})
+    if(/^(what is the |what's the )?(current )?partnership$/.test(q)){
+      const since=group.slice(group.findLastIndex(b=>b.isWicket)+1)
+      if(last.inningsEnd)return answer('The innings is over.',[last])
+      return answer('Current partnership: '+since.reduce((s,b)=>s+b.totalRuns,0)+' runs from '+since.filter(b=>b.legal).length+' legal balls.',since.length?since:[last])
+    }
+    if(/^(how many )?dot balls( were bowled)?( this innings)?$/.test(q))
+      return answer(group.filter(b=>b.legal&&!b.totalRuns).length+' dot balls this innings.',group)
+    if(/^(how many )?runs( were scored)? in (the )?last (three|3) overs$/.test(q)){
+      const overs=group.filter(b=>b.overEnd).slice(-3)
+      return answer(overs.length?overs.reduce((s,b)=>s+b.overRuns,0)+' runs in the last '+overs.length+' completed overs. '+overs.map(b=>'Over '+b.over+' — '+b.overRuns).join(', '):'No completed overs yet.',overs.length?overs:[last])
+    }
+    if(/^(स्कोर क्या है|कितने रन हुए)$/.test(q))return answer(last.battingTeam+' का स्कोर '+last.score.runs+' रन, '+last.score.wickets+' विकेट, '+last.score.overs+' ओवर।',[last])
+  }
   let route = routeByRules(question);
   if (route.intent === null) route = (await routeByLlm(llm, question)) ?? { intent: 'refuse' };
   if (route.intent === 'refuse') return { answer: REFUSAL, grounded: false, intent: 'refuse' };

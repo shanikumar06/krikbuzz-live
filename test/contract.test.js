@@ -150,3 +150,25 @@ test('the push library can build a request with our VAPID keys', async () => {
     'hi', { vapidDetails: { subject: 'mailto:a@b.co', ...vapid }, TTL: 60 });
   assert.equal(details.method, 'POST');
 });
+
+test('monitoring is restricted to admins', async () => {
+  const path = '/api/admin/metrics';
+  assert.equal((await call(path)).status, 401);
+  assert.equal((await call(path, { token: fan.token })).status, 403);
+  const res = await call(path, { token: admin.token });
+  assert.equal(res.status, 200);
+  assert.equal(typeof res.body.metrics['Connected sockets'], 'number');
+});
+
+test('history is ordered, with complete forecasts and grounded question references', async () => {
+  const { body } = await call('/api/matches/demo/history/1');
+  assert.ok(body.balls.length);
+  for (const [i,b] of body.balls.entries()) {
+    assert.equal(b.seq,i+1);
+    assert.equal(Object.values(b.forecast).reduce((s,x)=>s+x,0),100);
+  }
+  assert.equal((await call('/api/matches/demo/history/0')).status,400);
+  const res = await call('/api/matches/demo/ask',{token:fan.token,body:{question:'Runs in the last three overs?'}});
+  assert.ok(res.body.grounded);
+  assert.ok(res.body.evidence.checkpoints.length);
+});

@@ -11,6 +11,7 @@ const MAX_BACKLOG_BYTES = 2_000_000;
 export function createHub({ server, db, bus }) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
   const rooms = new Map(); // matchId -> Set<socket>
+  let roundTrip = null;
   const buffers = new Map(); // matchId -> contiguous recent balls
 
   const send = (ws, data) => {
@@ -88,7 +89,7 @@ export function createHub({ server, db, bus }) {
   wss.on('connection', async (ws, req) => {
     ws.on('error', () => ws.terminate());
     ws.alive = true;
-    ws.on('pong', () => { ws.alive = true; });
+    ws.on('pong', () => { ws.alive = true; if(ws.sentAt) roundTrip = Date.now() - ws.sentAt; });
     try {
       const url = new URL(req.url, 'http://localhost');
       const matchId = url.searchParams.get('matchId') ?? '';
@@ -122,12 +123,14 @@ export function createHub({ server, db, bus }) {
     for (const ws of wss.clients) {
       if (!ws.alive) { ws.terminate(); continue; }
       ws.alive = false;
+      ws.sentAt = Date.now();
       ws.ping();
     }
   }, 10_000);
 
   return {
     clients: () => wss.clients.size,
+    ping: () => roundTrip,
     close: () => {
       clearInterval(heartbeat);
       for (const ws of wss.clients) ws.terminate();

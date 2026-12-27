@@ -1,3 +1,4 @@
+import { studio } from './studio.js';
 // Mobile-first client, no build step. All dynamic text goes through textContent
 // (never innerHTML), so chat messages and names cannot inject markup.
 const MATCH = 'demo';
@@ -98,6 +99,7 @@ function addBall(b) {
   if (!current || current.game !== b.game || current.innings !== b.innings || current.over !== b.over) thisOver = [];
   thisOver.push(b);
   current = b;
+  tools.ball(b);
 
   $('#feed').prepend(h('li', { id: `ball-${b.seq}` },
     h('span', { class: 'ball-no' }, h('span', { class: 'over-label' }, b.label), badge(b)),
@@ -158,6 +160,7 @@ async function connect() {
   };
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
+    if(msg.type==='hello') tools.hello(msg.lastSeq);
     if (msg.type === 'hello' && msg.reset) { lastSeq = msg.lastSeq; current = null; $('#feed').replaceChildren(); }
     if (msg.type === 'ball') addBall(msg);
     if (msg.type === 'commentary') setCommentary(msg);
@@ -309,6 +312,9 @@ async function askMatch(question, speak = false) {
   try {
     const res = await api(`/matches/${MATCH}/ask`, { body: { question } });
     answer.textContent = res.answer;
+    const ev=res.evidence;
+    if(ev)answer.after(h("details",{class:"hint"},h("summary",{},"Match data · Game "+ev.game+" · #"+ev.first+"–"+ev.last),...ev.checkpoints.map(b=>h("p",{},"#"+b.seq+" · Innings "+b.innings+" · "+b.overs+" overs · "+b.runs+"/"+b.wickets))));
+    if(res.providerAvailable===false)answer.after(h("small",{class:"hint"},"AI provider unavailable · Match data mode"));
     if (speak && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(res.answer));
   } catch (err) {
     answer.textContent = err.message;
@@ -345,6 +351,7 @@ const dialog = $('#authDialog');
 function openAuth() { $('#authMsg').textContent = ''; dialog.showModal(); }
 function setSession(next) {
   session = next;
+  tools.account();
   storage.set('session', next);
   $('#account').textContent = next ? `Log out (${next.user.name})` : 'Log in';
   myPicks = [];
@@ -375,6 +382,7 @@ $('#authForm').addEventListener('submit', async (event) => {
 // ---- tabs (arrow keys move between them) ----------------------------------------
 const tabs = [...document.querySelectorAll('[role=tab]')];
 function selectTab(tab) {
+  tools.tab(tab.id);
   for (const t of tabs) {
     const active = t === tab;
     t.setAttribute('aria-selected', String(active));
@@ -436,6 +444,7 @@ async function setupPwa() {
 addEventListener('offline', () => { $('#conn').textContent = '○ Offline'; });
 addEventListener('online', () => { $('#conn').textContent = '○ Reconnecting…'; });
 
+const tools=studio({$,h,api,session:()=>session});
 setSession(session);
 connect();
 api(`/matches/${MATCH}/summaries`).then(({ summaries }) => summaries[0] && addSummary(summaries[0])).catch(() => {});

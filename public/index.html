@@ -21,6 +21,7 @@
     </div>
   </nav>
 
+  <details class="wrap box" id="monitor" hidden><summary>Admin · Live monitoring</summary><p class="hint">This server since startup · updates every five seconds · ping measures round trip</p><ul class="list" id="metrics"></ul></details>
   <header class="match">
     <div class="wrap">
       <p class="series"><span class="pill">Live</span> Demo T20 · ball by ball</p>
@@ -41,7 +42,7 @@
       <button role="tab" id="tab-predict" aria-controls="panel-predict" aria-selected="false" tabindex="-1">Predict</button>
       <button role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1">Chat</button>
       <button role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</button>
-    </div>
+<button role="tab" id="tab-insights" aria-controls="panel-insights" aria-selected="false" tabindex="-1">Insights</button><button role="tab" id="tab-replay" aria-controls="panel-replay" aria-selected="false" tabindex="-1">Replay</button>    </div>
   </div>
 
   <div class="wrap layout">
@@ -49,6 +50,8 @@
     <p id="announce" class="sr" aria-live="polite"></p>
 
     <section role="tabpanel" id="panel-live" aria-labelledby="tab-live">
+      <button class="wide" id="quick">View win estimates and analytics →</button>
+      <div class="box"><div class="controls"><button id="listen" aria-pressed="false">Listen live</button><select id="language" aria-label="Commentary language"><option value="en">English</option><option value="hi">हिन्दी</option></select><select id="rate" aria-label="Speech speed"><option>1x</option><option selected>1.25x</option><option>1.5x</option><option>2x</option></select></div><small id="speechStatus" role="status"></small></div>
       <button id="push" class="ghost wide" type="button" hidden>Notify me about wickets</button>
       <div id="crease" class="card crease" hidden></div>
       <div id="summaries"></div>
@@ -92,6 +95,8 @@
       <h2>Ask the match</h2>
       <p class="hint">Ask anything about this match's numbers, in your own words. Try "Who hit the most sixes?"</p>
       <div class="chips">
+        <button type="button">Runs in the last three overs?</button>
+        <button type="button">Current partnership?</button>
         <button type="button">Who is the top scorer?</button>
         <button type="button">What is the score?</button>
         <button type="button">Who took the last wicket?</button>
@@ -105,6 +110,14 @@
       </form>
       <div id="answers" aria-live="polite"></div>
     </section>
+<section hidden role="tabpanel" id="panel-insights" aria-labelledby="tab-insights">
+<div class="box"><h2>Win probability</h2><p id="odds"></p><div id="trend"></div><small class="hint">Estimate from 1,024 simulated finishes using the demo scoring rules. Ties count separately.</small></div>
+<div id="stats"></div></section>
+<section hidden role="tabpanel" id="panel-replay" aria-labelledby="tab-replay">
+<div class="box"><h2>Match replay</h2>
+<div class="controls"><select id="games" aria-label="Game"></select><select id="filter" aria-label="Highlights"><option>All balls</option><option>Wickets</option><option>Fours</option><option>Sixes</option></select><select id="speed" aria-label="Playback speed"><option>1x</option><option>2x</option><option>4x</option></select></div>
+<p id="frame"></p><input type="range" min="0" value="0" id="seek" aria-label="Delivery">
+<div class="controls"><button id="prev">Previous</button><button id="play">Play</button><button id="next">Next</button><button id="back">Back to live</button></div></div><div id="snapshot"></div></section>
   </main>
   <aside class="side" aria-label="Top predictors">
     <div class="card">

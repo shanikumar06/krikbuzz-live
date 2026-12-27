@@ -64,3 +64,13 @@ Free plan limits to know about (checked December 2026):
   non-stop uses that in about 16 days.
 - Groq's free quota for the default model is small (about 100 requests a day). Commentary is capped
   (`LLM_COMMENTARY_PER_DAY`) and verified lines are reused.
+
+## Match tools
+
+- Open **Insights** for team curves and innings breakdowns. Each new delivery includes a forecast from 1,024 seeded Monte Carlo trials under the simulator's fixed outcome distribution. These percentages describe the demo only. The model treats both teams equally and counts ties separately.
+- Open **Replay** to select a retained game and seek, filter highlights or change playback speed. Replay uses a snapshot. The header and predictions remain live. Reopen Replay to refresh. GET /api/matches/demo/history/1 returns game 1 while retained.
+- **Listen live** reads new balls using the device's English or Hindi voices. Install the desired language on the device if unavailable. Hindi uses delivery facts. Playback skips reconnect backlogs.
+- **Ask** includes sequence references and score checkpoints. Try “Runs in the last three overs?” or “Current partnership?”. These work without provider access.
+- Sign in as an administrator and expand **Admin · Live monitoring** to poll GET /api/admin/metrics every five seconds. These counters reset per process. Ping is WebSocket round-trip time, separate from ball delivery latency.
+- For Gemini set GEMINI_API_KEY on the service. Check the last provider error and response count while a fan is connected. A configured key alone does not verify successful generation. Rejected requests back off and the feed continues with templates.
+- Run the load test with synchronized clocks. Both inter-client spread and observed server-to-client delay must be under 1,000 ms.

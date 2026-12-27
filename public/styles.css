@@ -98,3 +98,10 @@ dialog form { display: grid; gap: 10px; }
 dialog h2 { margin: 0; }
 dialog label { display: grid; gap: 4px; font-size: .9rem; }
 .link { border: 0; background: none; text-decoration: underline; min-height: 32px; }
+.controls {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.controls select {min-height:44px;padding:6px;background:var(--card);color:inherit;border:1px solid var(--line);border-radius:8px;font:inherit;max-width:100%}
+.controls button {padding-inline:10px}
+#play,#listen[aria-pressed=true]{background:var(--gold);color:var(--navy);font-weight:700}
+.plot {width:100%;display:block;max-height:210px}
+#odds,#frame {font-weight:650;font-variant-numeric:tabular-nums}
+#seek {accent-color:var(--accent);padding:0}
