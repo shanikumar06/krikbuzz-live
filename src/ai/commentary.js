@@ -61,7 +61,7 @@ export async function aiCommentary(llm, b) {
     bowler: b.bowler, batter: b.striker, runsOffBat: b.runsOffBat,
     extra: b.extraType, extraRuns: b.extras, wicket: b.isWicket, dismissal: b.dismissal, playerOut: b.playerOut,
   };
-  const line = (await llm.complete(SYSTEM, JSON.stringify(facts), { timeoutMs: 3000 }))?.replace(/^["']|["']$/g, '');
+  const line = (await llm.complete(SYSTEM, JSON.stringify(facts), { timeoutMs: 6500 }))?.replace(/^["']|["']$/g, '');
   return isGrounded(line, b) ? line : null;
 }
 
@@ -98,6 +98,7 @@ export function createCommentator(llm, perMin, perDay = Infinity) {
     if (Date.now() - window.start > 60_000) window = { start: Date.now(), used: 0 };
     if (Date.now() - day.start > 86_400_000) day = { start: Date.now(), used: 0 };
     if (window.used < perMin && day.used < perDay) {
+      if (llm.paused?.()) return reuse(b);
       window.used += 1;
       day.used += 1;
       const line = await aiCommentary(llm, b);
