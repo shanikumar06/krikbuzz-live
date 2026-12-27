@@ -23,8 +23,11 @@ export function createLlm({ provider, apiKey, baseUrl, model }) {
   const enabled = Boolean(url && modelId && apiKey);
   let pausedUntil = 0;
   const native = provider === 'gemini' && !baseUrl;
-  let active = (modelId || '').replace(/^models\//, '');
+  const primary = (modelId || '').replace(/^models\//, '');
+  const backup = 'gemini-3.1-flash-lite';
+  let retryPrimaryAt = 0;
   const stats = {
+    lastModel: null,
     requests: 0,
     responses: 0,
     failures: 0,
@@ -34,7 +37,7 @@ export function createLlm({ provider, apiKey, baseUrl, model }) {
   function fail(reason, delay = 0) {
     stats.failures++;
     stats.lastError = reason;
-    pausedUntil = Date.now() + delay;
+    pausedUntil = Math.max(pausedUntil, Date.now() + delay);
     console.warn('LLM failure', reason);
     return null;
   }
@@ -49,6 +52,7 @@ export function createLlm({ provider, apiKey, baseUrl, model }) {
         return null;
       }
       try {
+        let active = Date.now() < retryPrimaryAt ? backup : primary;
         const signal = AbortSignal.timeout(timeoutMs);
         for (let attempt = 0; attempt < 2; attempt++) {
           stats.requests++;
@@ -99,11 +103,15 @@ export function createLlm({ provider, apiKey, baseUrl, model }) {
             if (
               native &&
               !model &&
-              !attempt &&
-              (res.status === 404 || reason === 'unknown model')
+              !attempt && active === primary &&
+              ([404, 502, 503, 504].includes(res.status) ||
+                (res.status === 400 && reason === 'unknown model'))
             ) {
               stats.failures++;
-              active = 'gemini-2.5-flash-lite';
+              // Bound the retry to the original deadline. Respect auth and quota errors.
+              retryPrimaryAt = Date.now() + 60_000;
+              active = backup;
+              console.warn('Gemini switching to backup', res.status, backup);
               continue;
             }
             return fail(
@@ -119,6 +127,8 @@ export function createLlm({ provider, apiKey, baseUrl, model }) {
                 .trim()
             : body?.choices?.[0]?.message?.content?.trim();
           if (!line) return fail('Empty response');
+          if (native && stats.lastModel !== active) console.info('Gemini response received', active);
+          stats.lastModel = active;
           stats.responses++;
           return line;
         }
