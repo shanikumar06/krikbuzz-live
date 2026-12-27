@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b3d2e">
+  <meta name="description" content="Live cricket match centre with predictions, fan chat and Ask the match.">
+  <title>Krikbuzz Live</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="bar">
+      <h1>Krikbuzz <span>Live</span></h1>
+      <p id="conn" class="conn" role="status">Connecting…</p>
+      <button id="account" class="ghost" type="button">Log in</button>
+    </div>
+    <section class="score" aria-label="Live score">
+      <p id="team" class="team">Loading match…</p>
+      <p class="big"><span id="runs">–</span> <small id="overs"></small></p>
+      <p id="meta" class="meta"></p>
+      <ol id="thisOver" class="dots" aria-label="This over"></ol>
+    </section>
+    <div class="tabs" role="tablist" aria-label="Match sections">
+      <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
+      <button role="tab" id="tab-card" aria-controls="panel-card" aria-selected="false" tabindex="-1">Scorecard</button>
+      <button role="tab" id="tab-predict" aria-controls="panel-predict" aria-selected="false" tabindex="-1">Predict</button>
+      <button role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1">Chat</button>
+      <button role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <p id="announce" class="sr" aria-live="polite"></p>
+
+    <section role="tabpanel" id="panel-live" aria-labelledby="tab-live">
+      <button id="push" class="ghost wide" type="button" hidden>Notify me about wickets</button>
+      <div id="summaries"></div>
+      <p id="feedState" class="state">Waiting for the next ball…</p>
+      <ol id="feed" class="feed" reversed></ol>
+    </section>
+
+    <section role="tabpanel" id="panel-card" aria-labelledby="tab-card" hidden>
+      <div id="card"><p class="state">Loading scorecard…</p></div>
+    </section>
+
+    <section role="tabpanel" id="panel-predict" aria-labelledby="tab-predict" hidden>
+      <div class="box">
+        <h2 id="openOver">Predict the next over</h2>
+        <p class="hint">How many runs? Locks when the over starts. 10 points for the right range, 3 for the one next to it.</p>
+        <div class="buckets" role="group" aria-labelledby="openOver">
+          <button type="button" data-bucket="0-5">0-5</button>
+          <button type="button" data-bucket="6-10">6-10</button>
+          <button type="button" data-bucket="11+">11+</button>
+        </div>
+        <p id="predictMsg" class="msg" role="status"></p>
+      </div>
+      <h2>Your picks</h2>
+      <ul id="mine" class="list"></ul>
+      <h2>Leaderboard</h2>
+      <ol id="board" class="list"></ol>
+    </section>
+
+    <section role="tabpanel" id="panel-chat" aria-labelledby="tab-chat" hidden>
+      <p id="chatState" class="state">Loading chat…</p>
+      <ul id="chat" class="chat" tabindex="0" role="log" aria-label="Fan chat"></ul>
+      <form id="chatForm" class="send">
+        <label class="sr" for="chatText">Message</label>
+        <input id="chatText" maxlength="280" placeholder="Say something" autocomplete="off" required>
+        <button type="submit">Send</button>
+      </form>
+      <p id="chatMsg" class="msg" role="alert"></p>
+    </section>
+
+    <section role="tabpanel" id="panel-ask" aria-labelledby="tab-ask" hidden>
+      <h2>Ask the match</h2>
+      <p class="hint">Answers come only from this match's ball-by-ball data.</p>
+      <div class="chips">
+        <button type="button">Who is the top scorer?</button>
+        <button type="button">What is the score?</button>
+        <button type="button">Who took the last wicket?</button>
+        <button type="button">How many runs in the last over?</button>
+      </div>
+      <form id="askForm" class="send">
+        <label class="sr" for="askText">Your question</label>
+        <input id="askText" maxlength="200" placeholder="Ask about this match" autocomplete="off" required>
+        <button id="voice" type="button" aria-label="Ask by voice" hidden>🎤</button>
+        <button type="submit">Ask</button>
+      </form>
+      <div id="answers" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <dialog id="authDialog" aria-labelledby="authTitle">
+    <form id="authForm">
+      <h2 id="authTitle">Log in</h2>
+      <label id="nameRow" hidden>Name <input name="name" maxlength="40" autocomplete="nickname"></label>
+      <label>Email <input name="email" type="email" required autocomplete="email"></label>
+      <label>Password <input name="password" type="password" minlength="6" maxlength="72" required autocomplete="current-password"></label>
+      <p id="authMsg" class="msg" role="alert"></p>
+      <button type="submit">Continue</button>
+      <button id="authSwitch" class="link" type="button">New here? Create an account</button>
+      <button id="authClose" class="link" type="button">Close</button>
+    </form>
+  </dialog>
+  <noscript>Please enable JavaScript to follow the match.</noscript>
+</body>
+</html>
