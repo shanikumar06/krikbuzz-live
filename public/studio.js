@@ -68,7 +68,8 @@ export function studio({ $, h, api, session }) {
     const b = frames[index];
     el('seek').value = Math.max(index, 0);
     el('frame').textContent = b
-      ? b.battingTeam +
+      ? (b.superOver ? 'Super Over ' + b.superOver + ' · ' : '') +
+        b.battingTeam +
         ' · ' +
         b.score.runs +
         '/' +
@@ -131,7 +132,10 @@ export function studio({ $, h, api, session }) {
       el('play').click();
     }
   };
-  const innings = (balls) => [1, 2].map((i) => balls.filter((b) => b.innings === i)).filter((a) => a.length);
+  const innings = (balls) =>
+    [...new Set(balls.map((b) => b.innings))]
+      .map((i) => balls.filter((b) => b.innings === i))
+      .filter((a) => a.length);
   function figures(group) {
     const last = group.at(-1),
       bat = new Map(),
@@ -147,7 +151,7 @@ export function studio({ $, h, api, session }) {
       if (!bowl.has(b.bowler)) bowl.set(b.bowler, [0, 0, 0]);
       const spell = bowl.get(b.bowler);
       spell[0] += Number(b.legal);
-      spell[1] += b.extraType === 'legbye' ? 0 : b.totalRuns;
+      spell[1] += ['bye', 'legbye'].includes(b.extraType) ? 0 : b.totalRuns;
       partnership += b.totalRuns;
       if (b.isWicket) {
         bat.get(b.playerOut)[2] = b.dismissal;
@@ -172,7 +176,15 @@ export function studio({ $, h, api, session }) {
       h(
         'h2',
         {},
-        last.battingTeam + ' · ' + last.score.runs + '/' + last.score.wickets + ' (' + last.score.overs + ')',
+        (last.superOver ? 'Super Over ' + last.superOver + ' · ' : '') +
+          last.battingTeam +
+          ' · ' +
+          last.score.runs +
+          '/' +
+          last.score.wickets +
+          ' (' +
+          last.score.overs +
+          ')',
       ),
       table(
         ['Batter', 'R', 'B', 'Status'],
@@ -200,7 +212,7 @@ export function studio({ $, h, api, session }) {
       ['Runs per over', (b) => b.overRuns],
     ];
     const cards = charts.map(([name, get], i) => {
-      const data = groups.map((a) => a.filter((b) => i !== 2 || b.overEnd || b === a.at(-1)).map(get));
+      const data = groups.slice(0, 2).map((a) => a.filter((b) => i !== 2 || b.overEnd || b === a.at(-1)).map(get));
       return h(
         'div',
         { class: 'box' },
@@ -237,8 +249,26 @@ export function studio({ $, h, api, session }) {
   }
   const synth = window.speechSynthesis;
   let listening = false;
+  const player = new Audio();
+  let useServer = false;
+  function stream(b) {
+    if (!listening) return;
+    const lang = el('language').value;
+    player.src = '/api/matches/demo/voice/' + lang + '/' + b.seq;
+    player.playbackRate = parseFloat(el('rate').value);
+    player
+      .play()
+      .then(() => {
+        if (listening)
+          el('speechStatus').textContent = lang === 'hi' ? 'हिन्दी · Server voice' : 'English · Server voice';
+      })
+      .catch((e) => {
+        if (listening && e.name !== 'AbortError') stop('Audio unavailable. Check device settings and try again.');
+      });
+  }
   function stop(message = '') {
     listening = false;
+    player.pause();
     synth?.cancel();
     el('listen').textContent = 'Listen live';
     el('listen').setAttribute('aria-pressed', 'false');
@@ -247,16 +277,16 @@ export function studio({ $, h, api, session }) {
   function speak(b) {
     if (!listening || !b) return;
     const hi = el('language').value === 'hi';
-    const voices = synth.getVoices();
+    const voices = synth?.getVoices() ?? [];
     const voice = voices.find((v) => v.lang.toLowerCase().startsWith(hi ? 'hi' : 'en'));
-    if (!voice && voices.length)
-      return stop(
-        hi ? 'Hindi voice unavailable. Install a Hindi voice on your device.' : 'English voice unavailable.',
-      );
+    if (!voice || useServer || !window.SpeechSynthesisUtterance) return stream(b);
     const event = b.isWicket
       ? 'विकेट! ' + b.playerOut + ' आउट'
       : b.extraType
-        ? { wide: 'वाइड', noball: 'नो बॉल', legbye: 'लेग बाई' }[b.extraType] + ' पर ' + b.totalRuns + ' रन'
+        ? { wide: 'वाइड', noball: 'नो बॉल', legbye: 'लेग बाई', bye: 'बाई' }[b.extraType] +
+          ' पर ' +
+          b.totalRuns +
+          ' रन'
         : { 0: 'कोई रन नहीं', 4: 'चौका!', 6: 'छक्का!' }[b.runsOffBat] || b.totalRuns + ' रन';
     const speech = new SpeechSynthesisUtterance(
       hi ? b.bowler + ' की गेंद, ' + b.striker + ', ' + event : b.commentary,
@@ -266,15 +296,20 @@ export function studio({ $, h, api, session }) {
     speech.rate = parseFloat(el('rate').value);
     speech.pitch = b.isWicket || b.runsOffBat === 6 ? 1.2 : 1;
     speech.onerror = (e) => {
-      if (!['canceled', 'interrupted'].includes(e.error))
-        stop('Voice unavailable. Follow the text feed below.');
+      if (!['canceled', 'interrupted'].includes(e.error)) {
+        useServer = true;
+        stream(b);
+      }
+    };
+    speech.onstart = () => {
+      if (listening) el('speechStatus').textContent = voice.name + ' · ' + voice.lang;
     };
     if (synth.pending) synth.cancel();
     synth.speak(speech);
   }
   el('listen').onclick = () => {
     if (listening) return stop();
-    if (!synth || !window.SpeechSynthesisUtterance) return stop('Speech unavailable in this browser.');
+    useServer = false;
     listening = true;
     el('listen').textContent = 'Mute';
     el('listen').setAttribute('aria-pressed', 'true');
@@ -282,7 +317,9 @@ export function studio({ $, h, api, session }) {
   };
   el('language').onchange = () => {
     if (listening) {
-      synth.cancel();
+      player.pause();
+      synth?.cancel();
+      useServer = false;
       speak(live);
     }
   };

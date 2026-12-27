@@ -8,17 +8,16 @@ const $ = (selector) => document.querySelector(selector);
 
 const h = (tag, attrs = {}, ...children) => {
   const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) if (value !== null && value !== undefined) el.setAttribute(key, value);
+  for (const [key, value] of Object.entries(attrs))
+    if (value !== null && value !== undefined) el.setAttribute(key, value);
   el.append(...children.filter((c) => c !== null && c !== undefined && c !== ''));
   return el;
 };
 
-const storage = {
-  get: (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
-  set: (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } },
-};
-
-let session = storage.get('session');
+try {
+  localStorage.removeItem('session');
+} catch {}
+let session = null;
 let lastSeq = 0;
 let open = null;
 let current = null; // latest ball
@@ -33,7 +32,7 @@ async function api(path, { body, method = body ? 'POST' : 'GET' } = {}) {
       method,
       headers: {
         ...(body ? { 'content-type': 'application/json' } : {}),
-        ...(session ? { authorization: `Bearer ${session.token}` } : {}),
+        'X-Krikbuzz': 'browser',
       },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -43,7 +42,7 @@ async function api(path, { body, method = body ? 'POST' : 'GET' } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && session && !path.startsWith('/auth/')) setSession(null);
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   }
   return data;
 }
@@ -51,7 +50,8 @@ async function api(path, { body, method = body ? 'POST' : 'GET' } = {}) {
 // ---- live score and feed ------------------------------------------------------
 const badgeFor = (b) => {
   if (b.isWicket) return ['W', 'out'];
-  if (b.extraType) return [`${b.totalRuns}${{ wide: 'wd', noball: 'nb', legbye: 'lb' }[b.extraType]}`, ''];
+  if (b.extraType)
+    return [`${b.totalRuns}${{ wide: 'wd', noball: 'nb', legbye: 'lb', bye: 'b' }[b.extraType]}`, ''];
   return [String(b.runsOffBat), b.runsOffBat === 4 ? 'four' : b.runsOffBat === 6 ? 'six' : ''];
 };
 const badge = (b, tag = 'span') => {
@@ -64,15 +64,31 @@ function renderCrease(c) {
   const rate = (runs, balls) => (balls ? ((runs * 100) / balls).toFixed(1) : '0.0');
   const w = c.bowler;
   $('#crease').replaceChildren(
-    table('Batters at the crease', ['Batter', 'R', 'B', '4s', '6s', 'SR'], c.batters.map((p) =>
-      [`${p.name}${p.onStrike ? ' *' : ''}`, p.runs, p.balls, p.fours, p.sixes, rate(p.runs, p.balls)])),
-    table('Current bowler', ['Bowler', 'O', 'R', 'W', 'Econ'], [[w.name, w.overs, w.runs, w.wickets, w.economy.toFixed(2)]]));
+    table(
+      'Batters at the crease',
+      ['Batter', 'R', 'B', '4s', '6s', 'SR'],
+      c.batters.map((p) => [
+        `${p.name}${p.onStrike ? ' *' : ''}`,
+        p.runs,
+        p.balls,
+        p.fours,
+        p.sixes,
+        rate(p.runs, p.balls),
+      ]),
+    ),
+    table(
+      'Current bowler',
+      ['Bowler', 'O', 'R', 'W', 'Econ'],
+      [[w.name, w.overs, w.runs, w.wickets, w.economy.toFixed(2)]],
+    ),
+  );
   $('#crease').hidden = false;
 }
 
 function renderScore(b) {
   const s = b.score;
-  $('#team').textContent = `${b.battingTeam} vs ${b.bowlingTeam}`;
+  $('#team').textContent =
+    (b.superOver ? 'Super Over ' + b.superOver + ' · ' : '') + `${b.battingTeam} vs ${b.bowlingTeam}`;
   $('#batName').textContent = b.battingTeam;
   $('#runs').textContent = `${s.runs}/${s.wickets}`;
   $('#overs').textContent = `(${s.overs} ov)`;
@@ -84,11 +100,15 @@ function renderScore(b) {
   const parts = [`CRR ${s.runRate.toFixed(2)}`];
   if (s.target) {
     const [overs, balls] = s.overs.split('.').map(Number);
-    const left = 120 - (overs * 6 + balls);
+    const left = (b.superOver ? 6 : 120) - (overs * 6 + balls);
     const need = s.target - s.runs;
-    if (need > 0 && left > 0) parts.push(`RRR ${((need * 6) / left).toFixed(2)}`, `Need ${need} from ${left} balls`);
+    if (need > 0 && left > 0)
+      parts.push(`RRR ${((need * 6) / left).toFixed(2)}`, `Need ${need} from ${left} balls`);
   }
-  $('#meta').textContent = b.result ?? (b.inningsEnd ? 'Innings break' : parts.join('  •  '));
+  if (b.nextFreeHit) parts.unshift('FREE HIT NEXT');
+  $('#meta').textContent = b.tied
+    ? 'Scores level · Super Over next'
+    : (b.result ?? (b.inningsEnd ? 'Innings break' : parts.join('  •  ')));
   $('#thisOver').replaceChildren(...thisOver.map((ball) => badge(ball, 'li')));
   renderCrease(b.crease);
 }
@@ -96,19 +116,40 @@ function renderScore(b) {
 function addBall(b) {
   if (b.seq <= lastSeq) return; // duplicate
   lastSeq = b.seq;
-  if (!current || current.game !== b.game || current.innings !== b.innings || current.over !== b.over) thisOver = [];
+  if (!current || current.game !== b.game || current.innings !== b.innings || current.over !== b.over)
+    thisOver = [];
   thisOver.push(b);
   current = b;
   tools.ball(b);
 
-  $('#feed').prepend(h('li', { id: `ball-${b.seq}` },
-    h('span', { class: 'ball-no' }, h('span', { class: 'over-label' }, b.label), badge(b)),
-    h('span', { class: 'line' }, h('span', { class: 'text' }, b.commentary), b.ai ? h('span', { class: 'tag' }, 'AI') : null)));
+  $('#feed').prepend(
+    h(
+      'li',
+      { id: `ball-${b.seq}` },
+      h(
+        'span',
+        { class: 'ball-no' },
+        h('span', { class: 'over-label' }, b.label + (b.freeHit ? ' FH' : '')),
+        badge(b),
+      ),
+      h(
+        'span',
+        { class: 'line' },
+        h('span', { class: 'text' }, b.commentary),
+        b.ai ? h('span', { class: 'tag' }, 'AI') : null,
+      ),
+    ),
+  );
   if (b.overEnd) {
-    $('#feed').prepend(h('li', { class: 'over-end' },
-      h('b', {}, `End of over ${b.over}`),
-      h('span', {}, `${b.overRuns} runs`),
-      h('span', {}, `${b.battingTeam} ${b.score.runs}/${b.score.wickets}`)));
+    $('#feed').prepend(
+      h(
+        'li',
+        { class: 'over-end' },
+        h('b', {}, `End of over ${b.over}`),
+        h('span', {}, `${b.overRuns} runs`),
+        h('span', {}, `${b.battingTeam} ${b.score.runs}/${b.score.wickets}`),
+      ),
+    );
   }
   while ($('#feed').children.length > FEED_LIMIT) $('#feed').lastChild.remove();
   $('#feedState').hidden = true;
@@ -132,9 +173,14 @@ function setCommentary({ seq, text }) {
 function addSummary(s) {
   const id = `sum-${s.game}-${s.innings}`;
   if (document.getElementById(id)) return;
-  $('#summaries').prepend(h('div', { class: 'box', id },
-    h('h2', {}, s.headline),
-    h('ul', {}, ...s.highlights.map((line) => h('li', {}, line)))));
+  $('#summaries').prepend(
+    h(
+      'div',
+      { class: 'box', id },
+      h('h2', {}, s.headline),
+      h('ul', {}, ...s.highlights.map((line) => h('li', {}, line))),
+    ),
+  );
   while ($('#summaries').children.length > 1) $('#summaries').lastChild.remove();
 }
 
@@ -160,14 +206,19 @@ async function connect() {
   };
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
-    if(msg.type==='hello') tools.hello(msg.lastSeq);
-    if (msg.type === 'hello' && msg.reset) { lastSeq = msg.lastSeq; current = null; $('#feed').replaceChildren(); }
+    if (msg.type === 'hello') tools.hello(msg.lastSeq);
+    if (msg.type === 'hello' && msg.reset) {
+      lastSeq = msg.lastSeq;
+      current = null;
+      $('#feed').replaceChildren();
+    }
     if (msg.type === 'ball') addBall(msg);
     if (msg.type === 'commentary') setCommentary(msg);
     if (msg.type === 'chat') addChat(msg);
     if (msg.type === 'summary') addSummary(msg);
     // Spread the refreshes so every phone does not hit the server in the same instant.
-    if (msg.type === 'over' && (!$('#panel-predict').hidden || wide.matches)) setTimeout(refreshPredictions, 300 + Math.random() * 2000);
+    if (msg.type === 'over' && (!$('#panel-predict').hidden || wide.matches))
+      setTimeout(refreshPredictions, 300 + Math.random() * 2000);
   };
   ws.onclose = () => reconnect('Connection lost');
 }
@@ -181,23 +232,58 @@ function reconnect() {
 }
 
 // ---- scorecard ----------------------------------------------------------------
-const table = (caption, head, rows) => h('div', { class: 'table-wrap' }, h('table', {},
-  h('caption', { class: 'sr' }, caption),
-  h('thead', {}, h('tr', {}, ...head.map((c) => h('th', { scope: 'col' }, c)))),
-  h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c instanceof Node ? c : String(c))))))));
+const table = (caption, head, rows) =>
+  h(
+    'div',
+    { class: 'table-wrap' },
+    h(
+      'table',
+      {},
+      h('caption', { class: 'sr' }, caption),
+      h('thead', {}, h('tr', {}, ...head.map((c) => h('th', { scope: 'col' }, c)))),
+      h(
+        'tbody',
+        {},
+        ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c instanceof Node ? c : String(c))))),
+      ),
+    ),
+  );
 
 async function loadCard() {
   try {
     const { innings } = await api(`/matches/${MATCH}/scorecard`);
     if (!innings.length) return $('#card').replaceChildren(h('p', { class: 'state' }, 'No balls bowled yet.'));
-    $('#card').replaceChildren(...innings.toReversed().flatMap((c) => [
-      h('h2', {}, `${c.battingTeam} ${c.runs}/${c.wickets} (${c.oversText} ov)`),
-      table(`${c.battingTeam} batting`, ['Batter', 'R', 'B', '4s', '6s'], c.batting.map((p) =>
-        [h('span', {}, p.name, h('small', {}, p.out ?? 'not out')), p.runs, p.balls, p.fours, p.sixes])),
-      h('p', { class: 'hint' }, `Extras ${c.extras.total} (wd ${c.extras.wide}, nb ${c.extras.noball}, lb ${c.extras.legbye})`),
-      table(`${c.bowlingTeam} bowling`, ['Bowler', 'O', 'R', 'W', 'Econ'], c.bowling.map((p) =>
-        [p.name, p.overs, p.runs, p.wickets, p.economy.toFixed(2)])),
-    ]));
+    $('#card').replaceChildren(
+      ...innings.toReversed().flatMap((c) => [
+        h(
+          'h2',
+          {},
+          (c.innings > 2 ? 'Super Over ' + Math.floor((c.innings - 1) / 2) + ' · ' : '') +
+            `${c.battingTeam} ${c.runs}/${c.wickets} (${c.oversText} ov)`,
+        ),
+        table(
+          `${c.battingTeam} batting`,
+          ['Batter', 'R', 'B', '4s', '6s'],
+          c.batting.map((p) => [
+            h('span', {}, p.name, h('small', {}, p.out ?? 'not out')),
+            p.runs,
+            p.balls,
+            p.fours,
+            p.sixes,
+          ]),
+        ),
+        h(
+          'p',
+          { class: 'hint' },
+          `Extras ${c.extras.total} (wd ${c.extras.wide}, nb ${c.extras.noball}, lb ${c.extras.legbye}, b ${c.extras.bye})`,
+        ),
+        table(
+          `${c.bowlingTeam} bowling`,
+          ['Bowler', 'O', 'R', 'W', 'Econ'],
+          c.bowling.map((p) => [p.name, p.overs, p.runs, p.wickets, p.economy.toFixed(2)]),
+        ),
+      ]),
+    );
   } catch (err) {
     $('#card').replaceChildren(h('p', { class: 'state error' }, err.message));
   }
@@ -214,7 +300,7 @@ function setOpenOver(next) {
 
 function renderPredict() {
   if (!open) return;
-  $('#openOver').textContent = `Predict innings ${open.innings}, over ${open.over}`;
+  $('#openOver').textContent = `Predict game ${open.game}, innings ${open.innings}, over ${open.over}`;
   const pick = myPicks.find((p) => sameOver(p, open));
   for (const button of document.querySelectorAll('[data-bucket]')) {
     button.disabled = Boolean(pick);
@@ -231,17 +317,32 @@ async function refreshPredictions() {
       session ? api(`/matches/${MATCH}/predictions/me`) : { predictions: [] },
     ]);
     myPicks = mine.predictions;
-    $('#sideBoard').replaceChildren(...(leaderboard.length
-      ? leaderboard.slice(0, 5).map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
-      : [h('li', {}, 'No predictions yet.')]));
-    $('#board').replaceChildren(...(leaderboard.length
-      ? leaderboard.map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
-      : [h('li', {}, 'No predictions yet. Be the first.')]));
-    $('#mine').replaceChildren(...(myPicks.length
-      ? myPicks.slice(0, 5).map((p) => h('li', {},
-        h('span', {}, `Inn ${p.innings}, over ${p.over}: ${p.bucket}`),
-        h('b', {}, p.status === 'scored' ? `${p.actualRuns} runs · +${p.points}` : p.status)))
-      : [h('li', {}, session ? 'No picks yet.' : 'Log in to see your picks.')]));
+    $('#sideBoard').replaceChildren(
+      ...(leaderboard.length
+        ? leaderboard
+            .slice(0, 5)
+            .map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
+        : [h('li', {}, 'No predictions yet.')]),
+    );
+    $('#board').replaceChildren(
+      ...(leaderboard.length
+        ? leaderboard.map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
+        : [h('li', {}, 'No predictions yet. Be the first.')]),
+    );
+    $('#mine').replaceChildren(
+      ...(myPicks.length
+        ? myPicks
+            .slice(0, 5)
+            .map((p) =>
+              h(
+                'li',
+                {},
+                h('span', {}, `Inn ${p.innings}, over ${p.over}: ${p.bucket}`),
+                h('b', {}, p.status === 'scored' ? `${p.actualRuns} runs · +${p.points}` : p.status),
+              ),
+            )
+        : [h('li', {}, session ? 'No picks yet.' : 'Log in to see your picks.')]),
+    );
     renderPredict();
   } catch (err) {
     $('#board').replaceChildren(h('li', {}, err.message));
@@ -254,7 +355,9 @@ for (const button of document.querySelectorAll('[data-bucket]')) {
     if (!open) return;
     const target = open;
     try {
-      await api(`/matches/${MATCH}/predictions`, { body: { innings: target.innings, over: target.over, bucket: button.dataset.bucket } });
+      await api(`/matches/${MATCH}/predictions`, {
+        body: { innings: target.innings, over: target.over, bucket: button.dataset.bucket },
+      });
       await refreshPredictions();
     } catch (err) {
       await refreshPredictions();
@@ -312,9 +415,24 @@ async function askMatch(question, speak = false) {
   try {
     const res = await api(`/matches/${MATCH}/ask`, { body: { question } });
     answer.textContent = res.answer;
-    const ev=res.evidence;
-    if(ev)answer.after(h("details",{class:"hint"},h("summary",{},"Match data · Game "+ev.game+" · #"+ev.first+"–"+ev.last),...ev.checkpoints.map(b=>h("p",{},"#"+b.seq+" · Innings "+b.innings+" · "+b.overs+" overs · "+b.runs+"/"+b.wickets))));
-    if(res.providerAvailable===false)answer.after(h("small",{class:"hint"},"AI provider unavailable · Match data mode"));
+    const ev = res.evidence;
+    if (ev)
+      answer.after(
+        h(
+          'details',
+          { class: 'hint' },
+          h('summary', {}, 'Match data · Game ' + ev.game + ' · #' + ev.first + '–' + ev.last),
+          ...ev.checkpoints.map((b) =>
+            h(
+              'p',
+              {},
+              '#' + b.seq + ' · Innings ' + b.innings + ' · ' + b.overs + ' overs · ' + b.runs + '/' + b.wickets,
+            ),
+          ),
+        ),
+      );
+    if (res.providerAvailable === false)
+      answer.after(h('small', { class: 'hint' }, 'AI provider unavailable · Match data mode'));
     if (speak && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(res.answer));
   } catch (err) {
     answer.textContent = err.message;
@@ -326,7 +444,8 @@ $('#askForm').addEventListener('submit', (event) => {
   askMatch($('#askText').value.trim());
   $('#askText').value = '';
 });
-for (const chip of document.querySelectorAll('.chips button')) chip.addEventListener('click', () => askMatch(chip.textContent));
+for (const chip of document.querySelectorAll('.chips button'))
+  chip.addEventListener('click', () => askMatch(chip.textContent));
 
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Recognition) {
@@ -339,8 +458,12 @@ if (Recognition) {
     button.disabled = true;
     $('#askText').placeholder = 'Listening…';
     rec.onresult = (e) => askMatch(e.results[0][0].transcript, true);
-    rec.onerror = () => { $('#askText').placeholder = 'Could not hear you. Type instead.'; };
-    rec.onend = () => { button.disabled = false; };
+    rec.onerror = () => {
+      $('#askText').placeholder = 'Could not hear you. Type instead.';
+    };
+    rec.onend = () => {
+      button.disabled = false;
+    };
     rec.start();
   });
 }
@@ -348,16 +471,28 @@ if (Recognition) {
 // ---- account ------------------------------------------------------------------
 let signup = false;
 const dialog = $('#authDialog');
-function openAuth() { $('#authMsg').textContent = ''; dialog.showModal(); }
+function openAuth() {
+  $('#authMsg').textContent = '';
+  dialog.showModal();
+}
 function setSession(next) {
   session = next;
   tools.account();
-  storage.set('session', next);
+
   $('#account').textContent = next ? `Log out (${next.user.name})` : 'Log in';
   myPicks = [];
   refreshPredictions();
 }
-$('#account').addEventListener('click', () => (session ? setSession(null) : openAuth()));
+$('#account').addEventListener('click', async () => {
+  if (!session) return openAuth();
+  try {
+    await api('/auth/logout', { body: {} });
+    setSession(null);
+  } catch (e) {
+    if (e.status === 401) setSession(null);
+    else alert('Logout could not be confirmed. Please retry.');
+  }
+});
 $('#authClose').addEventListener('click', () => dialog.close());
 $('#authSwitch').addEventListener('click', () => {
   signup = !signup;
@@ -365,6 +500,7 @@ $('#authSwitch').addEventListener('click', () => {
   $('#authSwitch').textContent = signup ? 'Have an account? Log in' : 'New here? Create an account';
   $('#nameRow').hidden = !signup;
   $('#nameRow input').required = signup;
+  $('#authForm input[type=password]').minLength = signup ? 8 : 6;
 });
 $('#authForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -412,7 +548,37 @@ async function setupPwa() {
   const registration = await navigator.serviceWorker.ready;
   const button = $('#push');
   let subscription = await registration.pushManager.getSubscription();
-  const label = () => { button.textContent = subscription ? 'Stop wicket notifications' : 'Notify me about wickets'; };
+  const test = $('#testPush'),
+    status = $('#pushStatus');
+  let pending, timeout;
+  navigator.serviceWorker.addEventListener('message', ({ data }) => {
+    if (!pending || data?.testId !== pending) return;
+    clearTimeout(timeout);
+    pending = null;
+    status.textContent = 'Confirmed · This browser displayed the test notification.';
+    test.disabled = false;
+  });
+  test.onclick = async () => {
+    const id = (pending = crypto.randomUUID());
+    test.disabled = true;
+    status.textContent = 'Sending test…';
+    try {
+      await api('/matches/' + MATCH + '/push/test', { body: { subscription: subscription.toJSON(), id } });
+      if (pending !== id) return;
+      status.textContent = 'Accepted by push service. Waiting for this browser…';
+      timeout = setTimeout(() => {
+        status.textContent = 'No browser confirmation yet. Check notification permissions.';
+        test.disabled = false;
+      }, 18000);
+    } catch (e) {
+      status.textContent = e.message;
+      test.disabled = false;
+    }
+  };
+  const label = () => {
+    test.hidden = !subscription;
+    button.textContent = subscription ? 'Stop wicket notifications' : 'Notify me about wickets';
+  };
   label();
   button.hidden = false;
   button.addEventListener('click', async () => {
@@ -422,6 +588,10 @@ async function setupPwa() {
         await api(`/matches/${MATCH}/push`, { method: 'DELETE', body: { endpoint: subscription.endpoint } });
         await subscription.unsubscribe();
         subscription = null;
+        pending = null;
+        clearTimeout(timeout);
+        test.disabled = false;
+        status.textContent = '';
       } else {
         const { vapidPublicKey } = await api('/config');
         const raw = atob(vapidPublicKey.replace(/-/g, '+').replace(/_/g, '/'));
@@ -441,12 +611,24 @@ async function setupPwa() {
   });
 }
 
-addEventListener('offline', () => { $('#conn').textContent = '○ Offline'; });
-addEventListener('online', () => { $('#conn').textContent = '○ Reconnecting…'; });
+addEventListener('offline', () => {
+  $('#conn').textContent = '○ Offline';
+});
+addEventListener('online', () => {
+  $('#conn').textContent = '○ Reconnecting…';
+});
 
-const tools=studio({$,h,api,session:()=>session});
-setSession(session);
+const tools = studio({ $, h, api, session: () => session });
+api('/auth/me')
+  .then((data) => {
+    if (!session) setSession(data);
+  })
+  .catch(() => {
+    if (!session) setSession(null);
+  });
 connect();
-api(`/matches/${MATCH}/summaries`).then(({ summaries }) => summaries[0] && addSummary(summaries[0])).catch(() => {});
+api(`/matches/${MATCH}/summaries`)
+  .then(({ summaries }) => summaries[0] && addSummary(summaries[0]))
+  .catch(() => {});
 loadCard(); // also warms the offline copy
 setupPwa().catch(() => {});

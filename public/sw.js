@@ -1,5 +1,5 @@
 // Offline support: network first, fall back to the last good copy.
-const CACHE = 'krikbuzz-v4';
+const CACHE = 'krikbuzz-v5';
 const SHELL = ['/', '/app.js', '/studio.js', '/styles.css', '/manifest.webmanifest', '/icon.svg'];
 const OFFLINE_API = ['/api/matches/demo', '/api/matches/demo/scorecard'];
 
@@ -31,7 +31,13 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('push', (event) => {
   const data = event.data?.json() ?? { title: 'Krikbuzz Live', body: '' };
-  event.waitUntil(self.registration.showNotification(data.title, { body: data.body, icon: '/icon.svg', tag: 'wicket' }));
+  event.waitUntil((async()=>{
+    const tag=data.testId?'push-test':'wicket';
+    await self.registration.showNotification(data.title,{body:data.body,icon:'/icon.svg',tag});
+    if(data.testId && (await self.registration.getNotifications({tag})).length){
+      for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({testId:data.testId});
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
