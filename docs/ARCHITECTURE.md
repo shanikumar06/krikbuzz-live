@@ -36,8 +36,8 @@ A unique constraint allows one pick per fan per over. Overs cut short by an inni
 Estimates from the design. Local load tests went to 1,000 clients only.
 1. **Chat fan-out.** Every message goes to every fan: 50 messages a second is 5 million sends a
    second. Fix: split fans into chat rooms, batch messages every 500 ms, or sample.
-2. **Connections and bandwidth per instance.** A ball is about 0.8 KB, so 100,000 fans is about
-   80 MB per ball. Fix: many hub instances behind a load balancer (Redis pub/sub already works),
+2. **Connections and bandwidth per instance.** A ball is about 0.6 KB, so 100,000 fans is about
+   60 MB per ball. Fix: many hub instances behind a load balancer (Redis pub/sub already works),
    compact messages, compression.
 3. **Prediction bursts.** Thousands of picks share the match row lock that the simulator needs.
    Fix: accept picks into a queue or Redis and check the over's start time there.
