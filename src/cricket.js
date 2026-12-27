@@ -30,6 +30,7 @@ function newInnings(game, innings, target) {
     runs: 0, wickets: 0, legalBalls: 0,
     overDeliveries: 0, overRuns: 0,
     striker, nonStriker, nextBatter: 2,
+    bat: {}, bowl: {}, // running figures, so each ball can carry the current batters and bowler
   };
 }
 
@@ -94,6 +95,17 @@ export function applyDelivery(state, outcome) {
   if (legal) s.legalBalls += 1;
 
   // Batters cross on an odd number of runs actually run (the one-run wide/no-ball penalty is not run).
+  const face = s.bat?.[striker] ?? { runs: 0, balls: 0, fours: 0, sixes: 0 };
+  s.bat = { ...s.bat, [striker]: {
+    runs: face.runs + runsOffBat, balls: face.balls + (extraType === 'wide' ? 0 : 1),
+    fours: face.fours + (runsOffBat === 4 ? 1 : 0), sixes: face.sixes + (runsOffBat === 6 ? 1 : 0),
+  } };
+  const spell = s.bowl?.[bowler] ?? { balls: 0, runs: 0, wickets: 0 };
+  s.bowl = { ...s.bowl, [bowler]: {
+    balls: spell.balls + (legal ? 1 : 0), runs: spell.runs + (extraType === 'legbye' ? runsOffBat : totalRuns),
+    wickets: spell.wickets + (dismissal && dismissal !== 'run out' ? 1 : 0),
+  } };
+
   const ran = extraType === 'wide' || extraType === 'noball' ? runsOffBat : totalRuns;
   if (ran % 2 === 1) [s.striker, s.nonStriker] = [s.nonStriker, s.striker];
 
@@ -109,6 +121,13 @@ export function applyDelivery(state, outcome) {
   const inningsEnd = s.wickets >= 10 || s.legalBalls >= MAX_OVERS * 6 || chased;
   const matchEnd = inningsEnd && s.innings === 2;
 
+  const batter = (name) => ({ name, ...(s.bat[name] ?? { runs: 0, balls: 0, fours: 0, sixes: 0 }) });
+  const figures = s.bowl[bowler];
+  const crease = {
+    batters: [s.striker, s.nonStriker].filter(Boolean).map((name) => ({ ...batter(name), onStrike: name === (overComplete ? s.nonStriker : s.striker) })),
+    bowler: { name: bowler, overs: formatOvers(figures.balls), runs: figures.runs, wickets: figures.wickets, economy: runRate(figures.runs, figures.balls) },
+  };
+
   const ball = {
     type: 'ball',
     game: s.game, innings: s.innings, over, ball: ballInOver,
@@ -122,6 +141,7 @@ export function applyDelivery(state, outcome) {
       runRate: runRate(s.runs, s.legalBalls), target: s.target,
     },
     overEnd: overComplete, inningsEnd, matchEnd,
+    overRuns: s.overRuns, crease, firstInnings: s.firstInnings ?? null,
   };
   if (matchEnd) ball.result = resultText(s);
 

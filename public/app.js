@@ -2,6 +2,7 @@
 // (never innerHTML), so chat messages and names cannot inject markup.
 const MATCH = 'demo';
 const FEED_LIMIT = 60;
+const wide = matchMedia('(min-width: 900px)'); // the sidebar is visible
 const $ = (selector) => document.querySelector(selector);
 
 const h = (tag, attrs = {}, ...children) => {
@@ -57,14 +58,38 @@ const badge = (b, tag = 'span') => {
   return h(tag, { class: `badge ${kind}` }, text);
 };
 
+function renderCrease(c) {
+  if (!c) return;
+  const rate = (runs, balls) => (balls ? ((runs * 100) / balls).toFixed(1) : '0.0');
+  const w = c.bowler;
+  $('#crease').replaceChildren(
+    table('Batters at the crease', ['Batter', 'R', 'B', '4s', '6s', 'SR'], c.batters.map((p) =>
+      [`${p.name}${p.onStrike ? ' *' : ''}`, p.runs, p.balls, p.fours, p.sixes, rate(p.runs, p.balls)])),
+    table('Current bowler', ['Bowler', 'O', 'R', 'W', 'Econ'], [[w.name, w.overs, w.runs, w.wickets, w.economy.toFixed(2)]]));
+  $('#crease').hidden = false;
+}
+
 function renderScore(b) {
   const s = b.score;
-  $('#team').textContent = `${b.battingTeam} vs ${b.bowlingTeam} · innings ${b.innings}`;
+  $('#team').textContent = `${b.battingTeam} vs ${b.bowlingTeam}`;
+  $('#batName').textContent = b.battingTeam;
   $('#runs').textContent = `${s.runs}/${s.wickets}`;
   $('#overs').textContent = `(${s.overs} ov)`;
-  const chase = s.target ? ` · Target ${s.target}` : '';
-  $('#meta').textContent = b.result ?? `Run rate ${s.runRate.toFixed(2)}${chase}${b.inningsEnd ? ' · Innings over' : ''}`;
+  $('#firstRow').hidden = !b.firstInnings;
+  if (b.firstInnings) {
+    $('#firstName').textContent = b.bowlingTeam;
+    $('#firstScore').textContent = `${b.firstInnings.runs}/${b.firstInnings.wickets} (${b.firstInnings.overs} ov)`;
+  }
+  const parts = [`CRR ${s.runRate.toFixed(2)}`];
+  if (s.target) {
+    const [overs, balls] = s.overs.split('.').map(Number);
+    const left = 120 - (overs * 6 + balls);
+    const need = s.target - s.runs;
+    if (need > 0 && left > 0) parts.push(`RRR ${((need * 6) / left).toFixed(2)}`, `Need ${need} from ${left} balls`);
+  }
+  $('#meta').textContent = b.result ?? (b.inningsEnd ? 'Innings break' : parts.join('  •  '));
   $('#thisOver').replaceChildren(...thisOver.map((ball) => badge(ball, 'li')));
+  renderCrease(b.crease);
 }
 
 function addBall(b) {
@@ -75,9 +100,14 @@ function addBall(b) {
   current = b;
 
   $('#feed').prepend(h('li', { id: `ball-${b.seq}` },
-    h('span', { class: 'over-label' }, b.label),
-    badge(b),
-    h('span', {}, h('span', { class: 'text' }, b.commentary), b.ai ? h('span', { class: 'tag' }, 'AI') : null)));
+    h('span', { class: 'ball-no' }, h('span', { class: 'over-label' }, b.label), badge(b)),
+    h('span', { class: 'line' }, h('span', { class: 'text' }, b.commentary), b.ai ? h('span', { class: 'tag' }, 'AI') : null)));
+  if (b.overEnd) {
+    $('#feed').prepend(h('li', { class: 'over-end' },
+      h('b', {}, `End of over ${b.over}`),
+      h('span', {}, `${b.overRuns} runs`),
+      h('span', {}, `${b.battingTeam} ${b.score.runs}/${b.score.wickets}`)));
+  }
   while ($('#feed').children.length > FEED_LIMIT) $('#feed').lastChild.remove();
   $('#feedState').hidden = true;
   renderScore(b);
@@ -134,7 +164,7 @@ async function connect() {
     if (msg.type === 'chat') addChat(msg);
     if (msg.type === 'summary') addSummary(msg);
     // Spread the refreshes so every phone does not hit the server in the same instant.
-    if (msg.type === 'over' && !$('#panel-predict').hidden) setTimeout(refreshPredictions, 300 + Math.random() * 2000);
+    if (msg.type === 'over' && (!$('#panel-predict').hidden || wide.matches)) setTimeout(refreshPredictions, 300 + Math.random() * 2000);
   };
   ws.onclose = () => reconnect('Connection lost');
 }
@@ -198,6 +228,9 @@ async function refreshPredictions() {
       session ? api(`/matches/${MATCH}/predictions/me`) : { predictions: [] },
     ]);
     myPicks = mine.predictions;
+    $('#sideBoard').replaceChildren(...(leaderboard.length
+      ? leaderboard.slice(0, 5).map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
+      : [h('li', {}, 'No predictions yet.')]));
     $('#board').replaceChildren(...(leaderboard.length
       ? leaderboard.map((r) => h('li', {}, h('span', {}, `${r.rank}. ${r.name}`), h('b', {}, `${r.points} pts`)))
       : [h('li', {}, 'No predictions yet. Be the first.')]));

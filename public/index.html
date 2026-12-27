@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b3d2e">
+  <meta name="theme-color" content="#101a33">
   <meta name="description" content="Live cricket match centre with predictions, fan chat and Ask the match.">
   <title>Krikbuzz Live</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -13,32 +13,44 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="top">
-    <div class="bar">
-      <h1>Krikbuzz <span>Live</span></h1>
+  <nav class="nav">
+    <div class="wrap">
+      <p class="brand">Krikbuzz <span>Live</span></p>
       <p id="conn" class="conn" role="status">Connecting…</p>
-      <button id="account" class="ghost" type="button">Log in</button>
+      <button id="account" type="button">Log in</button>
     </div>
-    <section class="score" aria-label="Live score">
-      <p id="team" class="team">Loading match…</p>
-      <p class="big"><span id="runs">–</span> <small id="overs"></small></p>
+  </nav>
+
+  <header class="match">
+    <div class="wrap">
+      <p class="series"><span class="pill">Live</span> Demo T20 · ball by ball</p>
+      <h1 id="team">Loading match…</h1>
+      <div class="teams" aria-label="Live score">
+        <p id="firstRow" class="team-row dim" hidden><span id="firstName"></span> <b id="firstScore"></b></p>
+        <p class="team-row"><span id="batName"></span> <b><span id="runs">–</span> <small id="overs"></small></b></p>
+      </div>
       <p id="meta" class="meta"></p>
       <ol id="thisOver" class="dots" aria-label="This over"></ol>
-    </section>
-    <div class="tabs" role="tablist" aria-label="Match sections">
-      <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <div class="wrap" role="tablist" aria-label="Match sections">
+      <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Commentary</button>
       <button role="tab" id="tab-card" aria-controls="panel-card" aria-selected="false" tabindex="-1">Scorecard</button>
       <button role="tab" id="tab-predict" aria-controls="panel-predict" aria-selected="false" tabindex="-1">Predict</button>
       <button role="tab" id="tab-chat" aria-controls="panel-chat" aria-selected="false" tabindex="-1">Chat</button>
       <button role="tab" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</button>
     </div>
-  </header>
+  </div>
 
+  <div class="wrap layout">
   <main id="main" tabindex="-1">
     <p id="announce" class="sr" aria-live="polite"></p>
 
     <section role="tabpanel" id="panel-live" aria-labelledby="tab-live">
       <button id="push" class="ghost wide" type="button" hidden>Notify me about wickets</button>
+      <div id="crease" class="card crease" hidden></div>
       <div id="summaries"></div>
       <p id="feedState" class="state">Waiting for the next ball…</p>
       <ol id="feed" class="feed" reversed></ol>
@@ -94,6 +106,13 @@
       <div id="answers" aria-live="polite"></div>
     </section>
   </main>
+  <aside class="side" aria-label="Top predictors">
+    <div class="card">
+      <h2>Top predictors</h2>
+      <ol id="sideBoard" class="list"></ol>
+    </div>
+  </aside>
+  </div>
 
   <dialog id="authDialog" aria-labelledby="authTitle">
     <form id="authForm">

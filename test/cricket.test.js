@@ -76,3 +76,21 @@ test('scorecard always agrees with the live score over thousands of random balls
     if (r.ball.matchEnd) balls = [];
   }
 });
+
+test('the batters and bowler on each ball agree with the full scorecard', () => {
+  let state = initialState();
+  let balls = [];
+  for (let i = 0; i < 3000; i++) {
+    const r = applyDelivery(state, randomOutcome());
+    state = r.state;
+    balls.push(r.ball);
+    const card = buildScorecard(balls).at(-1);
+    for (const { onStrike, name, ...figures } of r.ball.crease.batters) {
+      const row = card.batting.find((p) => p.name === name) ?? { runs: 0, balls: 0, fours: 0, sixes: 0 };
+      assert.deepEqual(figures, { runs: row.runs, balls: row.balls, fours: row.fours, sixes: row.sixes });
+    }
+    const w = card.bowling.find((p) => p.name === r.ball.bowler);
+    assert.deepEqual([r.ball.crease.bowler.runs, r.ball.crease.bowler.wickets, r.ball.crease.bowler.overs], [w.runs, w.wickets, w.overs]);
+    if (r.ball.inningsEnd) balls = [];
+  }
+});

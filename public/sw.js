@@ -1,5 +1,5 @@
 // Offline support: network first, fall back to the last good copy.
-const CACHE = 'krikbuzz-v1';
+const CACHE = 'krikbuzz-v2';
 const SHELL = ['/', '/app.js', '/styles.css', '/manifest.webmanifest', '/icon.svg'];
 const OFFLINE_API = ['/api/matches/demo', '/api/matches/demo/scorecard'];
 
