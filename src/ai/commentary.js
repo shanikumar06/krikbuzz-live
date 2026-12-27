@@ -9,6 +9,7 @@ export function templateCommentary(b) {
   if (b.isWicket) return `${who}: OUT! ${b.playerOut} is ${b.dismissal}.`;
   if (b.extraType === 'wide') return `${who}: wide, one extra.`;
   if (b.extraType === 'noball') return `${who}: no ball${b.runsOffBat ? `, and they take ${b.runsOffBat}` : ''}.`;
+  if (b.extraType === 'bye') return who + ': one bye.';
   if (b.extraType === 'legbye') return `${who}: off the pads for a leg bye.`;
   const lines = {
     0: ['dot ball.', 'defended, no run.', 'beaten! No run.'],
@@ -21,22 +22,71 @@ export function templateCommentary(b) {
   return `${who}: ${pick(lines[b.runsOffBat], b.seq)}`;
 }
 
-const NUMBER_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+const NUMBER_WORDS = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
 // Claims that need match history, which the model was never given.
-const HISTORY_CLAIMS = /\b(fifty|hundred|century|half[- ]century|hat[- ]?trick|milestone|record|consecutive|another|again|back[- ]to[- ]back|partnership|chase|target|win|wins|won)\b/i;
+const HISTORY_CLAIMS =
+  /\b(fifty|hundred|century|half[- ]century|hat[- ]?trick|milestone|record|consecutive|another|again|back[- ]to[- ]back|partnership|chase|target|win|wins|won)\b/i;
 const ALL_PLAYERS = TEAMS.flatMap((t) => t.players);
 
 /** Returns true only if the line says nothing the ball data does not support. */
 export function isGrounded(line, b) {
   if (!line || line.length > 180 || line.includes('\n')) return false;
   const text = line.toLowerCase();
+  // Reject unsupported delivery detail, even when the score itself is right.
+  if (
+    /\b(slower|fastest|yorker|bouncer|googly|inswing|outswing|length|pace|kmph|mph|spin|swing|seam|cover|midwicket|fine leg|third man|off side|leg side|dropped|review|appeal|free hit|misfield|edged?|sweeps?|pulls?|stumps)\b/.test(
+      text,
+    )
+  )
+    return false;
+  const claims = [
+    [/\b(dot|no runs?|nothing|scoreless|runless)\b/, 0],
+    [/\b(a couple|couple|double|pair|brace|second run)\b/, 2],
+    [/\b(triple|third run)\b/, 3],
+    [/\b(rope|boundary|maximum|stands)\b/, b.runsOffBat === 6 ? 6 : 4],
+  ];
+  if (claims.some(([pattern, n]) => pattern.test(text) && n !== b.totalRuns)) return false;
+  if (/\b(wide|wides)\b/.test(text) && b.extraType !== 'wide') return false;
+  if (/\bno[- ]?ball/.test(text) && b.extraType !== 'noball') return false;
+  if (/\bbyes?\b/.test(text) && !['bye', 'legbye'].includes(b.extraType)) return false;
+  if (/\b(gone|dismissed|run out|stumped|catch|breakthrough)\b/.test(text) && !b.isWicket) return false;
+  for (const method of ['caught', 'lbw', 'run out', 'stumped']) {
+    if (text.includes(method) && method !== b.dismissal) return false;
+  }
+  if (b.isWicket && /\bbowled\b/.test(text) && b.dismissal !== 'bowled') return false;
+  if (
+    !b.isWicket &&
+    !b.extraType &&
+    ![
+      /\b(dot|no runs?|nothing|zero|0|scoreless)\b/,
+      /\b(single|one|1)\b/,
+      /\b(two|2|couple|double)\b/,
+      /\b(three|3|triple)\b/,
+      /\b(four|4|boundary|rope)\b/,
+      null,
+      /\b(six|6|maximum)\b/,
+    ][b.runsOffBat]?.test(text)
+  )
+    return false;
   if (HISTORY_CLAIMS.test(text)) return false;
 
-  const allowed = new Set([b.runsOffBat, b.totalRuns, b.extras]);
+  const allowed = new Set(b.extraType ? [b.runsOffBat, b.totalRuns, b.extras] : [b.totalRuns]);
   const digits = text.match(/\d+/g) ?? [];
   if (digits.some((d) => !allowed.has(Number(d)))) return false;
   for (const [word, value] of Object.entries(NUMBER_WORDS)) {
-    if (word === 'one' || word === 'zero') continue; // common in plain prose
+    if (word === 'zero' && b.totalRuns !== 0 && !b.extraType && /\bzero\b/.test(text)) return false;
     if (new RegExp(`\\b${word}s?\\b`).test(text) && !allowed.has(value)) return false;
   }
   if (/\b(boundary)\b/.test(text) && ![4, 6].includes(b.runsOffBat)) return false;
@@ -54,14 +104,23 @@ export function isGrounded(line, b) {
 }
 
 const SYSTEM = `You are a cricket commentator. Write ONE lively line (max 20 words) about the single delivery in the JSON.
-Use full player names. Use only facts in the JSON. No scores, totals, milestones, history or predictions. Plain text, no quotes.`;
+Include the exact run outcome or dismissal and full player names. Avoid shot descriptions, field positions and delivery types. Use only facts in the JSON. No scores, totals, milestones, history or predictions. Plain text, no quotes.`;
 
 export async function aiCommentary(llm, b) {
   const facts = {
-    bowler: b.bowler, batter: b.striker, runsOffBat: b.runsOffBat,
-    extra: b.extraType, extraRuns: b.extras, wicket: b.isWicket, dismissal: b.dismissal, playerOut: b.playerOut,
+    bowler: b.bowler,
+    batter: b.striker,
+    runsOffBat: b.runsOffBat,
+    extra: b.extraType,
+    extraRuns: b.extras,
+    wicket: b.isWicket,
+    dismissal: b.dismissal,
+    playerOut: b.playerOut,
   };
-  const line = (await llm.complete(SYSTEM, JSON.stringify(facts), { timeoutMs: 6500 }))?.replace(/^["']|["']$/g, '');
+  const line = (await llm.complete(SYSTEM, JSON.stringify(facts), { timeoutMs: 6500 }))?.replace(
+    /^["']|["']$/g,
+    '',
+  );
   return isGrounded(line, b) ? line : null;
 }
 
@@ -89,7 +148,8 @@ export function createCommentator(llm, perMin, perDay = Infinity) {
     let template = line;
     for (const slot of SLOTS) if (b[slot]) template = template.replaceAll(b[slot], `{${slot}}`);
     // Keep only templates with no leftover part of a real name.
-    if (ALL_PLAYERS.some((n) => n.split(' ').some((part) => new RegExp(`\\b${part}\\b`, 'i').test(template)))) return;
+    if (ALL_PLAYERS.some((n) => n.split(' ').some((part) => new RegExp(`\\b${part}\\b`, 'i').test(template))))
+      return;
     const templates = pool.get(outcomeKey(b)) ?? [];
     pool.set(outcomeKey(b), [...templates, template].slice(-8));
   }

@@ -118,3 +118,15 @@ test('a query that drops a filter or adds a name is refused', async () => {
     ['favourite colour', { metric: 'colour', side: 'batting' }],
   ]) assert.equal((await ask(plan(query), question, balls, state)).answer, REFUSAL, question);
 });
+
+test('commentary rejects indirect score contradictions and invented delivery details',()=>{
+  const [ball]=game([{runsOffBat:0,extras:0}]).balls;
+  for(const line of ['A couple!','A slower ball, no run','A dot ball and a double','A dot, one run','Gone, no runs!','A wide, dot ball']) assert.equal(isGrounded(line,ball),false,line);
+  assert.ok(isGrounded('A dot ball.',ball));
+});
+
+test('outage moderation distinguishes personal attacks from cricket criticism',async()=>{
+  for (const s of ['Nobody wants you here. You are worthless.', 'You are TRASH!', 'I hope you die', 'mar ja', 'shut up']) assert.equal(await isAllowed(none,s),false,s);
+  for (const s of ['Great catch!', 'That was a terrible over','What a comeback']) assert.equal(await isAllowed(none,s),true,s);
+  assert.equal(await isAllowed(fake('{"allow":"false"}'),'go away'),false);
+});
