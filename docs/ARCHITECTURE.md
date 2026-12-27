@@ -49,7 +49,7 @@ Estimates from the design. Local load tests went to 1,000 clients only.
    database. Clients already back off with random jitter.
 
 ## Other limits
-- One demo match; the simulator is a random model, not real cricket (no free hit, byes or super over).
+- The T20 simulator supports byes, free hits and repeated Super Overs. It simplifies selection of batters and bowlers in tie-breaks.
 - Balls older than 100 games are deleted to bound storage; prediction points are kept.
 - Moderation without an AI key, or when the quota is used up, is a small word list.
-- The login token is kept in `localStorage`; a strict CSP and text-only rendering reduce XSS risk.
+- Browser sessions use HttpOnly SameSite=Strict cookies with Secure in production. A database session ID allows immediate revocation on logout.

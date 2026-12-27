@@ -9,3 +9,4 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      - run: CHROME_PATH=$(which google-chrome) npm run browser

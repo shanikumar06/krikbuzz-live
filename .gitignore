@@ -2,3 +2,6 @@ node_modules
 .env
 data
 *.log
+dump.rdb
+playwright-report/
+test-results/
