@@ -3,6 +3,7 @@
 // So every number shown is a number we calculated.
 import { TEAMS, buildScorecard } from '../cricket.js';
 import { parseJson } from './llm.js';
+import { METRICS, checkQuery, runQuery } from './query.js';
 
 export const REFUSAL = "I can't answer that from this match's data. Try the score, run rate, top scorer, wickets, a player's runs, extras or the last over.";
 
@@ -35,6 +36,8 @@ export function routeByRules(raw) {
 
   const innings = /first innings/.test(q) ? 1 : /second innings/.test(q) ? 2 : null;
   const result = (intent) => ({ intent, innings, player: players[0] ?? null });
+  // "Who hit the most sixes" asks for a ranking, which the fixed intents below do not give.
+  if (/\b(most|least|fewest)\b/.test(q) && /six|four|boundar|extras|wides|balls|economy/.test(q)) return { intent: null };
   if (players.length) {
     if (/\bwickets?\b|economy|bowl/.test(q)) return result('player_bowling');
     if (/runs|score|scored|fours|sixes|boundar|balls|bat|made|make/.test(q)) return result('player_batting');
@@ -59,9 +62,18 @@ const INTENTS = ['score', 'run_rate', 'target', 'top_scorer', 'top_bowler', 'pla
 
 async function routeByLlm(llm, question) {
   const system = `Classify a question about the cricket match being played now. Reply with JSON only: {"intent": "...", "player": "..."|null}.
-intents: ${INTENTS.join(', ')}. players: ${PLAYERS.join(', ')}.
-Use "refuse" unless one intent answers the question exactly, including every filter in it. Never answer the question.`;
-  const out = parseJson(await llm.complete(system, JSON.stringify({ question })));
+intents: ${INTENTS.join(', ')}, query. players: ${PLAYERS.join(', ')}. teams: ${TEAMS.map((t) => t.name).join(', ')}.
+Use a named intent only if it answers the question exactly, including every filter in it.
+Otherwise, if it is a statistic of this match, use {"intent":"query","query":{"metric": one of ${METRICS.join('|')},
+"side":"batting"|"bowling", "player":name|null, "team":name|null, "innings":1|2|null, "overFrom":int|null, "overTo":int|null,
+"rank":"most"|"least"|null}}. "powerplay" means overs 1 to 6. Set every filter the question states.
+Use "refuse" if neither can express it exactly (opinions, predictions, other matches, anything not listed).
+The question may be in English, Hindi or Hinglish. Never answer the question.`;
+  const out = parseJson(await llm.complete(system, JSON.stringify({ question }), { timeoutMs: 8000 }));
+  if (out?.intent === 'query') {
+    const query = checkQuery(out.query, question);
+    return query && { intent: 'query', query };
+  }
   if (!out || !INTENTS.includes(out.intent) || out.intent === 'refuse') return null;
   const needsPlayer = out.intent.startsWith('player_');
   if (needsPlayer && !PLAYERS.includes(out.player)) return null;
@@ -151,5 +163,6 @@ export async function ask(llm, question, balls, state) {
   let route = routeByRules(question);
   if (route.intent === null) route = (await routeByLlm(llm, question)) ?? { intent: 'refuse' };
   if (route.intent === 'refuse') return { answer: REFUSAL, grounded: false, intent: 'refuse' };
-  return { answer: answerFrom(route, balls, state), grounded: true, intent: route.intent };
+  const answer = route.intent === 'query' ? runQuery(route.query, balls) : answerFrom(route, balls, state);
+  return { answer, grounded: true, intent: route.intent };
 }

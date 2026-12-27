@@ -21,7 +21,9 @@ same code, so there are no gaps, duplicates or reordering. Clients also ignore a
 
 ## How do you stop the AI inventing stats?
 - **Ask:** the model never writes the answer. Rules (or the model, for unusual phrasing) pick one of a
-  fixed list of intents; code computes the numbers from stored balls. Anything else is refused.
+  fixed list of intents, or describes a statistics query (metric, player, team, overs, ranking) for
+  free-form questions; code computes the numbers from stored balls. Anything else is refused. The model
+  could still misread a question, so query answers repeat the filters that were used.
 - **Commentary:** the model sees one ball only. Its line is rejected if it contains a number, result,
   milestone, wicket claim or player not in that ball. The template line stays instead. This is a filter,
   not a proof: a purely descriptive claim ("through covers") can still pass.

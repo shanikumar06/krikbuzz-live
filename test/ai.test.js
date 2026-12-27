@@ -97,3 +97,24 @@ test('"Who took the last wicket" names the bowler', async () => {
   const { balls, state } = game([out]);
   assert.match((await ask(none, 'Who took the last wicket?', balls, state)).answer, /bowler Harsh Vora/);
 });
+
+test('free-form questions are counted by code from a model-made query', async () => {
+  const { balls, state } = game([six, six, four, out]);
+  const plan = (query) => fake(JSON.stringify({ intent: 'query', query }));
+  const top = await ask(plan({ metric: 'sixes', side: 'batting', rank: 'most' }), 'who hit the most sixes', balls, state);
+  assert.equal(top.answer, 'Most sixes (batting): Aarav Mehta with 2.');
+  const over = await ask(plan({ metric: 'runs', side: 'batting', overFrom: 1 }), 'runs scored in over 1?', balls, state);
+  assert.equal(over.answer, 'Mumbai Mariners, batting runs, over 1: 16.');
+  const bowler = await ask(plan({ metric: 'economy', side: 'bowling', player: 'Harsh Vora' }), 'how expensive was Vora', balls, state);
+  assert.equal(bowler.answer, 'Harsh Vora, bowling economy: 24.');
+});
+
+test('a query that drops a filter or adds a name is refused', async () => {
+  const { balls, state } = game([six]);
+  const plan = (query) => fake(JSON.stringify({ intent: 'query', query }));
+  for (const [question, query] of [
+    ['runs in over 15', { metric: 'runs', side: 'batting' }],
+    ['how did Kohli do', { metric: 'runs', side: 'batting', player: 'Aarav Mehta' }],
+    ['favourite colour', { metric: 'colour', side: 'batting' }],
+  ]) assert.equal((await ask(plan(query), question, balls, state)).answer, REFUSAL, question);
+});
